@@ -1,4 +1,4 @@
-import {review,compareReview} from './review.ts'
+import {review,compareReview,revise} from './review.ts'
 import {planBudget,budgetDraft} from './web/budget.js'
 import {edit} from './editor.ts'
 import {projectStore} from './project.ts'
@@ -26,7 +26,7 @@ function options(){
 async function main(){
  if(action==='components'){
   if(input&&!Object.hasOwn(components,input))throw Error('未知版式 '+input)
-  return reply({ok:true,version:'0.8.2',components:Object.entries(components).filter(([k])=>!input||input===k).map(([layout,[name,min,max,usage]])=>({layout,name,min,max:max||null,usage,...(input?{example:{version:'0.7.3',theme:'blue',pages:[componentSample(layout)]}}:{})}))})
+  return reply({ok:true,version:'0.9.0',components:Object.entries(components).filter(([k])=>!input||input===k).map(([layout,[name,min,max,usage]])=>({layout,name,min,max:max||null,usage,...(input?{example:{version:'0.7.3',theme:'blue',pages:[componentSample(layout)]}}:{})}))})
  }
  const opts=options(),output=opts.get('--out')
  const store=opts.has('--project')?projectStore(opts.get('--project')!):null
@@ -77,7 +77,11 @@ async function main(){
   if(output)fs.writeFileSync(output,JSON.stringify(value,null,2),{flag:'wx'})
   return reply({ok:true,...value})
  }
- if(opts.has('--plan')&&(!store||!['publish','render','inspect'].includes(action)))throw Error('--plan 仅用于共享项目的检查、发布或导出')
+ if(action==='revise-preview'||action==='revise'){
+  if(!store||input)throw Error('修订需要共享项目和 --base N')
+  return reply(await revise(store,opts,action==='revise'))
+ }
+ if(opts.has('--plan')&&(!store||!['publish','render','inspect','review'].includes(action)))throw Error('--plan 仅用于共享项目的检查、发布或导出')
  if(action==="review-diff"){if(!store||input)throw Error("review-diff 需要共享项目");return reply(compareReview(store,opts))}
  if(action==='review'){if(!store||input)throw Error('review 需要共享项目和 --base N');return reply(await review(store,opts))}
  if(['brief','page','diff','preview-patch','patch','resolve'].includes(action)){

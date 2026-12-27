@@ -975,3 +975,116 @@ test('Agent 从原图包裁边，双栏配图随文稿写入 PPTX，源包不变
   assert.equal((await zip.file('ppt/slides/slide1.xml').async('string')).match(/<p:pic>/g).length,2)
  }finally{fs.rmSync(dir,{recursive:true,force:true})}
 })
+
+import {auditDeck,trialRevision} from './web/audit.js'
+import {revise} from './review.ts'
+const reviewPage=md.split('\n---\n')[2].trim()
+const repeatedBullet=reviewPage.split('\n').find(s=>s.startsWith('- **剩余电荷量'))!
+const repeatedPage=reviewPage.replace(repeatedBullet,repeatedBullet+'\n'+repeatedBullet)
+
+test('整稿审查标出跨页重复，保留总结内容和不同数字',async()=>{
+ const a='# 实验范围\n> 两组同窗验证\n## 数据\n- 每辆车使用同一批次的 24 个月记录。'
+ const b=a.replace('实验范围','结论')
+ const raw=[a,b,b.replace('24','12').replace('结论','边界')].join('\n---\n')
+ const r=await trialRevision(raw,layout(raw),null,layout)
+ assert.ok(r.before.some(x=>x.code==='repeat'&&x.page===2&&x.related===1&&x.message.includes('24')))
+ assert.ok(!r.before.some(x=>x.page===3&&x.code==='repeat'&&x.message.includes('12')))
+ assert.equal(r.markdown,raw)
+})
+test('同一张原图换编号和图题仍可追溯，双图共用结论不误报',()=>{
+ const [pic]=demoPics()
+ const raw=['# 对照\n> 车辆 1 的容量损失增加\n## 验证\n- 车辆 1 的误差较低。\n![车辆 1](a)',
+ '# 另一个工况\n> 车辆 1 的容量损失增加\n## 验证\n- 车辆 1 的误差较低。\n![车辆 3](b)'].join('\n---\n')+'\n[a]: '+pic.data+'\n[b]: '+pic.data
+ const r=auditDeck(raw,layout(raw))
+ assert.ok(r.issues.some(x=>x.code==='caption-change'&&x.related===1))
+ assert.ok(r.issues.some(x=>x.code==='figure-text'&&x.page===2))
+ assert.doesNotMatch(JSON.stringify(r),/base64/)
+ assert.ok(!auditDeck(md,layout(md)).issues.some(x=>x.code==='figure-text'))
+})
+test('计划按页检查判断、依据和指定原图，页数错位暂停比对',()=>{
+ const plan=picturePlan(),draft=budgetDraft(plan)[0].md
+ const plain=auditDeck(draft,layout(draft),plan).issues
+ assert.equal(plain.filter(x=>x.code==='planned-figure').length,2)
+ assert.ok(!plain.some(x=>['claim','evidence'].includes(x.code)))
+ const changed=draft.replace(plan.outline[0].claim,'另一判断').replace(plan.outline[0].evidence,'待核实')
+ const issues=auditDeck(changed,layout(changed),plan).issues
+ for(const code of ['claim','evidence'])assert.ok(issues.some(x=>x.code===code))
+ const longer=changed+'\n---\n'+reviewPage
+ const mismatch=auditDeck(longer,layout(longer),plan).issues
+ assert.ok(mismatch.some(x=>x.code==='page-count'))
+ assert.ok(!mismatch.some(x=>x.code==='claim'))
+})
+test('修订仅删同节连续重复项，保留原图、主题及所有其他页',async()=>{
+ const raw='<!-- theme:blue -->\n'+md.replace(repeatedBullet,repeatedBullet+'\n'+repeatedBullet)
+ const r=await trialRevision(raw,layout(raw),null,layout)
+ assert.equal(r.markdown,'<!-- theme:blue -->\n'+md)
+ assert.deepEqual(r.changes.map(c=>c.page),[3])
+ assert.ok(r.after.length<r.before.length)
+ const again=await trialRevision(r.markdown,layout(r.markdown),null,layout)
+ assert.equal(again.changes.length,0)
+})
+test('有序版式、续行、试排失败均保留原稿',async()=>{
+ for(const input of ['<!-- layout:process -->\n'+repeatedPage,repeatedPage.replace(repeatedBullet+'\n'+repeatedBullet,repeatedBullet+'\n'+repeatedBullet+'\n补充条件。')]){
+  assert.equal((await trialRevision(input,layout(input),null,layout)).markdown,input)
+ }
+ assert.equal((await trialRevision(repeatedPage,layout(repeatedPage),null,()=>{throw Error('越界')})).markdown,repeatedPage)
+})
+test('预演不写项目，修订生成新版本，无变化时不追加，拒绝过期稿',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'revise-')),s=projectStore(dir)
+ try{
+  s.commit(0,repeatedPage)
+  const opts=new Map([['--base','1']])
+  const preview=await revise(s,opts)
+  assert.equal(preview.applied,false)
+  assert.equal(s.status().revision,1)
+  const result=await revise(s,opts,true)
+  assert.equal(result.revision,2)
+  assert.equal(result.applied,true)
+  assert.deepEqual(result.before,preview.before)
+  assert.deepEqual(result.after,(await review(s,new Map([['--base','2']]))).issues)
+  assert.ok(s.snapshot(1).markdown.includes(repeatedPage))
+  await assert.rejects(revise(s,opts,true),/版本冲突/)
+  assert.equal((await revise(s,new Map([['--base','2']]),true)).revision,2)
+ }finally{fs.rmSync(dir,{recursive:true,force:true})}
+})
+test('审稿与修订拒绝过期方案，预算不符禁止应用',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'review-plan-')),s=projectStore(dir)
+ try{
+  s.commit(0,repeatedPage);s.savePlan(0,selectionSpec())
+  const opts=new Map([['--base','1'],['--plan','1']])
+  assert.equal((await revise(s,opts)).blocked,true)
+  await assert.rejects(revise(s,opts,true),/页数/)
+  s.savePlan(1,selectionSpec())
+  await assert.rejects(review(s,opts),/方案已变化/)
+  await assert.rejects(revise(s,opts,true),/方案已变化/)
+  assert.equal(s.status().revision,1)
+ }finally{fs.rmSync(dir,{recursive:true,force:true})}
+})
+test('未锁定的分栏可试排卡片，已发布的版式标记只读保留',async()=>{
+ const raw=readFixture('examples/review.md')
+ const trial=await trialRevision(raw,layout(raw),null,layout)
+ assert.equal(trial.changes[0].cards,true)
+ assert.equal(trial.changes[1].removed.length,1)
+ assert.equal(trial.markdown.replace('<!-- cards -->\n',''),raw.replace(repeatedBullet+'\n'+repeatedBullet,repeatedBullet))
+ const selected=(await selectPages(raw)).markdown
+ const locked=await trialRevision(selected,layout(selected),null,layout)
+ assert.equal(locked.changes.length,1)
+ assert.equal(locked.markdown,selected.replace(repeatedBullet+'\n'+repeatedBullet,repeatedBullet))
+})
+test('Agent 命令行整稿审查、试改、提交、复查形成独立版本',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'revision-cli-'))
+ const run=(...args)=>JSON.parse(spawnSync(process.execPath,['agent.ts',...args,'--project',dir],{encoding:'utf8'}).stdout)
+ try{
+  assert.equal(run('publish','examples/review.md','--base','0').revision,1)
+  const a=run('review','--base','1')
+  assert.ok(a.issues.some(i=>i.code==='adjacent'))
+  assert.equal(run('revise-preview','--base','1').revision,1)
+  const result=run('revise','--base','1')
+  assert.equal(result.revision,2)
+  assert.equal(result.applied,true)
+  assert.equal(run('revise','--base','1').ok,false)
+  assert.deepEqual(run('review','--base','2').issues,result.after)
+  assert.ok(run('review-diff','--base','1','--revision','2').pages[1].cleared.some(x=>x.includes('连续重复要点')))
+  assert.equal(run('revise','--base','2').applied,false)
+ }finally{fs.rmSync(dir,{recursive:true,force:true})}
+})

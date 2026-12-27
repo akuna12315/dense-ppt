@@ -1,3 +1,4 @@
+import {auditDeck,trialRevision} from './web/audit.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import {pathToFileURL} from 'node:url'
@@ -49,11 +50,13 @@ function raster(dir:string,ids:number[]){
  return 'LibreOffice + Poppler'
 }
 export async function review(store:any,opts:Map<string,string>){
- for(const k of opts.keys())if(!['--base','--page','--project','--out'].includes(k))throw Error('不支持参数 '+k)
+ for(const k of opts.keys())if(!['--base','--page','--project','--out','--plan'].includes(k))throw Error('不支持参数 '+k)
  const revision=Number(opts.get('--base'))
  store.check(revision)
  if(!revision)throw Error('项目尚无文稿')
- const pages=layout(store.snapshot(revision).markdown)
+ const markdown=store.snapshot(revision).markdown,pages=layout(markdown)
+ const plan=reviewPlan(store,opts)
+ const audit=auditDeck(markdown,pages,plan)
  const ids=opts.has('--page')?[Number(opts.get('--page'))]:pages.map((_,i)=>i+1)
  if(ids.some(i=>!Number.isInteger(i)||!pages[i-1]))throw Error('页码无效')
  const dir=opts.has('--out')?path.resolve(opts.get('--out')!):null
@@ -72,7 +75,7 @@ export async function review(store:any,opts:Map<string,string>){
    warning='截图生成失败，保留结构检查。请检查 PowerPoint 或 soffice 与 pdftoppm。'+(e.code||'')
   }
  }
- const report={ok:true,revision,renderer,warning,dir,visualReviewed:false,
+ const report={ok:true,revision,planRevision:audit.planRevision,issues:audit.issues.filter(x=>ids.includes(x.page)||x.related&&ids.includes(x.related)),renderer,warning,dir,visualReviewed:false,
   method:'空白率为 10pt 网格的排版估计，配色底板不计，图片及表格按外框计。视觉内容由宿主另行核验。',
   pages:ids.map(page=>{
    const p=pages[page-1],blankPct=area(p),a=Object.values(blankPct)
@@ -82,6 +85,7 @@ export async function review(store:any,opts:Map<string,string>){
     image:renderer?path.join(dir!,'page-'+page+'.png'):null,
     regions:p.regions.map(({name,blank,points,plots,advice})=>({name,blank,points,plots,advice}))}
   })}
+ reviewPlan(store,opts)
  if(dir)fs.writeFileSync(path.join(dir,'review.json'),JSON.stringify(report,null,2),{flag:'wx'})
  store.check(revision)
  return report
@@ -92,24 +96,50 @@ export function compareReview(store:any,opts:Map<string,string>){
  for(const k of opts.keys())if(!['--project','--revision','--base','--page'].includes(k))throw Error('不支持参数 '+k)
  const base=Number(opts.get('--base')),revision=Number(opts.get('--revision'))
  if(!Number.isSafeInteger(base)||base<1||!Number.isSafeInteger(revision)||revision<=base)throw Error('需要两个递增的已保存版本 --base N --revision M')
- const a=layout(store.snapshot(base).markdown),b=layout(store.snapshot(revision).markdown)
+ const left=store.snapshot(base).markdown,right=store.snapshot(revision).markdown
+ const a=layout(left),b=layout(right)
+ const previous=auditDeck(left,a),current=auditDeck(right,b)
  const titles=a.map(p=>p.title)
  if(a.length!==b.length||new Set(titles).size!==titles.length||a.some((p,i)=>p.title!==b[i].title))
   throw Error('标题、页序或页数无法一一对应，请用 diff 和 page 核实')
  const ids=opts.has('--page')?[Number(opts.get('--page'))]:a.map((_,i)=>i+1)
  if(ids.some(i=>!Number.isSafeInteger(i)||!a[i-1]))throw Error('页码无效')
- function measure(p:any){
+ function measure(p:any,report:any,page:number){
   const blank=Object.values(area(p))
   const issues=new Set<string>(p.warnings)
   for(const r of p.regions)if(r.advice)issues.add(r.name+' · '+r.advice)
+  for(const issue of report.issues)if(issue.page===page&&!['layout','region'].includes(issue.code))issues.add(issue.message)
   const spread=Math.max(...blank)-Math.min(...blank)
   if(spread>25)issues.add('区域留白差异超过 25 个百分点')
   return {layout:p.arrangement,blankSpreadPctPoints:spread,grid:p.grid,issues:[...issues]}
  }
  return {ok:true,base,revision,visualReviewed:false,pages:ids.map(page=>{
-  const before=measure(a[page-1]),after=measure(b[page-1])
+  const before=measure(a[page-1],previous,page),after=measure(b[page-1],current,page)
   const added=after.issues.filter(v=>!before.issues.includes(v))
   const cleared=before.issues.filter(v=>!after.issues.includes(v))
   return {page,title:titles[page-1],before,after,added,cleared}
  })}
+}
+
+function reviewPlan(store:any,opts:Map<string,string>){
+ if(!opts.has('--plan'))return null
+ const plan=store.plan()
+ if(!plan.planRevision||plan.planRevision!==Number(opts.get('--plan')))throw Error('篇幅方案已变化，请先读取 P'+plan.planRevision)
+ return plan
+}
+
+export async function revise(store:any,opts:Map<string,string>,apply=false){
+ for(const k of opts.keys())if(!['--project','--base','--plan'].includes(k))throw Error('不支持参数 '+k)
+ const base=Number(opts.get('--base'))
+ store.check(base)
+ if(!base)throw Error('项目尚无文稿')
+ const plan=reviewPlan(store,opts)
+ const original=store.snapshot(base).markdown
+ const {markdown,...trial}=await trialRevision(original,layout(original),plan,layout)
+ store.check(base)
+ reviewPlan(store,opts)
+ const blocked=!!plan&&(plan.gaps?.length>0||trial.after.some(x=>x.code==='page-count'))
+ if(apply&&blocked)throw Error('方案页数或前置依据有冲突，请先核对')
+ const saved=apply&&trial.changes.length?store.commit(base,markdown,'Agent 审稿'):null
+ return {ok:true,base,revision:saved?.revision??base,applied:!!saved,blocked,planRevision:plan?.planRevision??0,...trial}
 }

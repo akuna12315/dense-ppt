@@ -34,7 +34,7 @@ http.createServer(async(req,res)=>{
   if(u==='/health')return res.end(fs.readFileSync('examples/health.md'))
   if(u==='/example')return res.end(fs.readFileSync('examples/battery.md'))
   if(u==="/material")return res.end(fs.readFileSync("examples/material.json"))
-  if(!/^(index.html|app.js|budget.js|sync.js|protocol.js|planner.js|pdf(\.worker)?\.min\.mjs|cmaps\/[\w.-]+\.bcmap)$/.test(file))throw Error('无效路径')
+  if(!/^(index.html|app.js|budget.js|sync.js|protocol.js|audit.js|planner.js|pdf(\.worker)?\.min\.mjs|cmaps\/[\w.-]+\.bcmap)$/.test(file))throw Error('无效路径')
   res.setHeader('Content-Type',file.endsWith('html')?'text/html;charset=utf-8':file.endsWith('js')?'text/javascript':'application/octet-stream')
   return res.end(fs.readFileSync('web/'+file))
  }

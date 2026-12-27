@@ -1,4 +1,4 @@
-import {componentHelp,components,componentManual,componentSample,documentText,pageDocument,palettes,themeData,emphasisInk,colorPanels,splitTheme} from './protocol.js';import {sourcePack,sourceCrop,illustrateDraft,scoreContrast,methodContrast,figureTitle,rankPictures,structureReview,decideLayout,assetManifest,chooseVariant,layoutOptions,inkBounds,additions,addSentence,evidenceContext,imageBoxes,scanPages,sources,localPlan,validatePlan,asMarkdown,fitPage,evidencePage} from './planner.js';import {extractTopics,budgetRoles,budgetGoals,budgetAudiences,planBudget,budgetDraft} from './budget.js'
+import {trialRevision} from './audit.js';import {componentHelp,components,componentManual,componentSample,documentText,pageDocument,palettes,themeData,emphasisInk,colorPanels,splitTheme} from './protocol.js';import {sourcePack,sourceCrop,illustrateDraft,scoreContrast,methodContrast,figureTitle,rankPictures,structureReview,decideLayout,assetManifest,chooseVariant,layoutOptions,inkBounds,additions,addSentence,evidenceContext,imageBoxes,scanPages,sources,localPlan,validatePlan,asMarkdown,fitPage,evidencePage} from './planner.js';import {extractTopics,budgetRoles,budgetGoals,budgetAudiences,planBudget,budgetDraft} from './budget.js'
 const $=id=>document.getElementById(id),edit=$('editor')
 let pages=[],pos=0,seq=0,previous,doc,filename,timer
 const get=async url=>(await fetch(url)).text()
@@ -1128,6 +1128,59 @@ $('bpRelease').onclick=()=>{activeBudget=null;displayProposals();planState('已�
  }
 }
 
+{
+ const box=$('auditBox'),body=$('auditBody'),state=$('auditState'),apply=$('auditApply')
+ let run=0
+ $('auditClose').onclick=()=>box.close()
+ box.onclose=()=>{run++;apply.onclick=null}
+ $('auditOpen').onclick=async()=>{
+  const id=++run,original=packed()
+  body.replaceChildren();apply.disabled=true;apply.onclick=null
+  state.textContent='正在检查全文并试排修订稿…';box.showModal()
+  const active=()=>box.open&&id===run&&original===packed()
+  try{
+   const access=$('budgetOpen').syncPlan
+   const plan=access?await access():null
+   const check=async md=>JSON.parse(await post('/preview',md))
+   const deck=await check(original)
+   const report=await trialRevision(original,deck,plan?.planRevision?plan:null,check)
+   if(!active())throw Error('文稿已更新，请关闭后重新检查')
+   body.append(node3('p',deck.length+' 页 · '+(plan?.planRevision?'对照共享方案 P'+plan.planRevision:'未对照共享方案')+' · 按文字与版面检查，图片内容仍需核实。'))
+   if(!report.before.length)body.append(node3('p','当前规则未发现问题。'))
+   for(const [i,p] of deck.entries()){
+    const issues=report.before.filter(x=>x.page===i+1)
+    if(!issues.length)continue
+    const row=node3('section')
+    row.append(action('第 '+(i+1)+' 页　'+p.title,()=>{
+     if(!active())return
+     box.close();pos=i
+     if(!$('export').disabled)show()
+     const start=[...edit.value.matchAll(/^# /gm)][i]?.index
+     if(start!==undefined){edit.focus();edit.setSelectionRange(start,start)}
+    }))
+    for(const issue of issues)row.append(node3('p','• '+issue.message))
+    const change=report.changes.find(c=>c.page===i+1)
+    if(change){
+     const msg=node3('p','拟修订 · '+[...change.removed.map(t=>'删除重复项「'+t+'」'),change.cards?'改为并列卡片':''].filter(Boolean).join('，'))
+     msg.className='improved';row.append(msg)
+    }
+    for(const skip of report.skipped.filter(s=>s.page===i+1))row.append(node3('p','保留原页 · '+skip.reason))
+    body.append(row)
+   }
+   const blocked=report.after.some(x=>['page-count','dependency'].includes(x.code))
+   state.textContent=report.before.length+' 项提示 · '+(blocked?'先核对方案冲突':report.changes.length?'试排后剩 '+report.after.length+' 项，应用后可撤回':'没有可自动应用的修订')
+   apply.disabled=blocked||!report.changes.length
+   apply.onclick=async()=>{
+    apply.disabled=true
+    try{
+     if(access&&(await access()).planRevision!==plan.planRevision)throw Error('共享方案已更新，请重新审查')
+     if(!active())throw Error('文稿已更新，请重新审查')
+     box.close();replace(report.markdown)
+    }catch(e){state.textContent=e.message}
+   }
+  }catch(e){if(run===id)state.textContent=e.message}
+ }
+}
 if(typeof location!=='undefined'&&location.hostname==='127.0.0.1'&&location.protocol==='http:'){
  const {connect}=await import('./sync.js')
  await connect({$,getPage:()=>pos+1,read:packed,valid:()=>!$('export').disabled,save,
