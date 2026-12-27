@@ -1,4 +1,4 @@
-import {componentHelp,components,componentManual,componentSample,documentText,pageDocument,palettes,themeData,emphasisInk,colorPanels,splitTheme} from './protocol.js';import {scoreContrast,methodContrast,figureTitle,rankPictures,structureReview,decideLayout,assetManifest,chooseVariant,layoutOptions,inkBounds,additions,addSentence,evidenceContext,imageBoxes,scanPages,sources,localPlan,validatePlan,asMarkdown,fitPage,evidencePage} from './planner.js'
+import {componentHelp,components,componentManual,componentSample,documentText,pageDocument,palettes,themeData,emphasisInk,colorPanels,splitTheme} from './protocol.js';import {scoreContrast,methodContrast,figureTitle,rankPictures,structureReview,decideLayout,assetManifest,chooseVariant,layoutOptions,inkBounds,additions,addSentence,evidenceContext,imageBoxes,scanPages,sources,localPlan,validatePlan,asMarkdown,fitPage,evidencePage} from './planner.js';import {extractTopics,budgetRoles,budgetGoals,budgetAudiences,planBudget,budgetDraft} from './budget.js'
 const $=id=>document.getElementById(id),edit=$('editor')
 let pages=[],pos=0,seq=0,previous,doc,filename,timer
 const get=async url=>(await fetch(url)).text()
@@ -500,6 +500,7 @@ function action(text,fn){const b=node3('button',text);b.onclick=fn;return b}
 function planState(msg){$('feedback').textContent=msg}
 function displayProposals(){
  $('sheets').replaceChildren()
+ $('bpRelease').hidden=!activeBudget
  $('reviewHint').textContent=proposals.length?'共 '+proposals.length+' 页。展开原文核对依据，编辑后请重新检查。':'先生成文字方案，或用已提取的表格制作数据页。'
  proposals.forEach((item,i)=>{
   const card=node3('div');card.className='sheet'
@@ -629,6 +630,9 @@ async function verifyAll(apply=false){
   }
   if(JSON.stringify(proposals)!==before)throw Error('方案已修改，请重新检查。')
   const split=ready.length!==proposals.length
+  if(activeBudget&&(ready.length!==activeBudget.pages||ready.some((item,i)=>item.budgetPage!==i+1))){
+   throw Error('试排后共 '+ready.length+' 页，章节顺序或页数与计划不符。请精简、重新策划或解除约束。')
+  }
   proposals=ready;displayProposals()
   if(split){planState('已自动拆为 '+ready.length+' 页，请检查后再应用。');return}
   const combined=packDraft(ready.map(v=>v.md.trim()).join('\n---\n'))
@@ -713,7 +717,7 @@ async function jointPlan(){
   if(dataPage)next.push(dataPage)
   if(input()!==before)throw Error('输入已变更，请重新策划')
   if(!next.length)throw Error('没有可用内容')
-  proposals=next
+  activeBudget=null;proposals=next
   displayProposals()
   $('planNotes').textContent='共试排 '+next.reduce((n,v)=>n+v.choices.length+v.skipped.length,0)+' 种方案，采用 '+used.size+' 张原图。未配图的页面可手动选择。切换方案后请核对图题与数据。'
  }catch(e){planState(e.message+'。原方案已保留。');return}finally{plannerBusy=false}
@@ -758,7 +762,7 @@ async function runPlan(){
    next.push({md:res.pick.md,choices:res.valid,skipped:res.errors,material:$('material').value,refs,kind:'原文摘录'})
   }
   if(before!==snapshot())throw Error('材料或方案已变化，请重新策划')
-  proposals=[...next,...proposals.filter(p=>p.kind==='数据对比')]
+  activeBudget=null;proposals=[...next,...proposals.filter(p=>p.kind==='数据对比')]
   displayProposals();planState('已核对引用编号及数值。离线摘录中的省略号表示原句节选。')
  }catch(e){planState(e.message+'。原方案已保留。');return}finally{plannerBusy=false}
  await verifyAll(false)
@@ -772,7 +776,7 @@ $('applyPlan').onclick=()=>verifyAll(true)
 $('planSave').onclick=()=>save(JSON.stringify({material:$('material').value,pages:proposals},null,2),'review.json')
 $('usePlan').onclick=()=>{
  if(!$('raw').value.trim()&&!scanRows.length){$('error').textContent='先提取选页';return}
- proposals=[];displayProposals();$('material').value=$('raw').value
+ activeBudget=null;proposals=[];displayProposals();$('material').value=$('raw').value
  $('modal').close();showPlan();displayAssets();planState('请先核对选文和图片，再生成文字页或添加数据页。')
 }
 $('addEvidence').onclick=()=>{
@@ -791,7 +795,7 @@ $('demoText').onclick=async()=>{
  assetSource='内置模拟材料';$('material').value=demo.text;graded=[];candidateTables=demo.tables
  const library=await get('/example')
  candidatePlots=[...library.matchAll(/^\[(car\d+)\]: (data:image\/png;base64,\S+)/gm)].map(m=>({id:m[1],data:m[2],page:3,caption:m[1]==='car1'?'车辆 1｜平稳衰减':'车辆 3｜阶段性回弹',selected:true}))
- proposals=[];displayProposals();displayAssets()
+ activeBudget=null;proposals=[];displayProposals();displayAssets()
  $('chartLegend').value='蓝点为实测值，红线为预测均值，红色阴影为 95% 置信区间'
  $('chartConclusion').value='模型能跟踪两辆车的**长期衰减趋势**。模型**低估了车辆 3 在第 18 个月附近的峰值**，但捕捉到了随后的回落。'
  planState('已载入模拟材料、示例表 和两张预选曲线。图例及曲线结论来自已核对示例。')
@@ -858,6 +862,166 @@ $('bulletStyle').onchange=()=>{
  const str=edit.value.slice(start,end).replace(/^(- )(?:[•◆▪■□✓➢·] +)?/gm,(_,prefix)=>prefix+(mark==='auto'?'':mark+' '))
  if(str===edit.value.slice(start,end)){$('status').textContent='选中以 - 开头的要点行后设置项目符号。';return}
  previous=edit.value;edit.setRangeText(str,start,end,'select');edit.focus();edit.oninput()
+}
+
+// Keep the outline editable independently of the published deck.
+let activeBudget=null
+$('bpRelease').onclick=()=>{activeBudget=null;displayProposals();planState('已解除草稿的篇幅约束，共享方案未变。')}
+{
+ const box=$('budget'),open=$('budgetOpen')
+ let model,revision=0,result,dirty=false,loaded=false
+ function options(el,labels){
+  for(const [value,name] of Object.entries(labels)){
+   const opt=node3('option',name);opt.value=value;el.append(opt)
+  }
+ }
+ function status(s){$('bpStatus').textContent=s}
+ function duration(s){return Math.floor(s/60)+' 分 '+String(s%60).padStart(2,'0')+' 秒'}
+ function update(){
+  model.minutes=Number($('bpMinutes').value)
+  model.pages=$('bpTotal').value===''?null:Number($('bpTotal').value)
+  model.goal=$('bpGoal').value;model.audience=$('bpAudience').value
+  const list=$('bpOutline')
+  list.replaceChildren();$('bpCount').textContent=$('bpTime').textContent=''
+  const rows=[...$('bpRows').children]
+  rows.forEach(el=>el.querySelector('span').textContent='待分配')
+  try{
+   result=planBudget(model)
+   $('bpCount').textContent=result.pages+' 页 · 建议 '+result.recommended+' 页'
+   $('bpTime').textContent=duration(result.seconds)
+   result.chapters.forEach((c,i)=>{
+    rows[i].querySelector('span').textContent=c.pages?c.pages+' 页 · '+duration(c.seconds):'不讲'
+   })
+   const short=result.warnings.filter(s=>s.includes('证据较短'))
+   $('bpWarnings').textContent=[...(short.length?[short.length+' 页证据较短，可补图或合页']:[]),...result.warnings.filter(s=>!s.includes('证据较短')),...result.omitted.map(o=>o.name+' · '+o.reason)].join(' / ')
+   for(const o of result.outline){
+    const item=node3('article')
+    item.append(node3('small',String(o.page).padStart(2,'0')+'　'+o.chapter+'　·　'+o.seconds+' 秒'),node3('h4',o.claim),node3('p',o.evidence||'待补证据'))
+    for(const p of o.support)item.append(node3('p','＋ '+p.claim+'　'+(p.evidence||'待补证据')))
+    if(o.reserve.length){
+     const spare=node3('details')
+     spare.append(node3('summary','备选观点 '+o.reserve.length+' 条 · 未放入草稿'))
+     for(const p of o.reserve)spare.append(node3('p',p.claim+'　'+p.evidence))
+     item.append(spare)
+    }
+    list.append(item)
+   }
+  }catch(e){result=null;$('bpWarnings').textContent=e.message}
+  for(const id of ['bpUse','bpSave','bpDownload'])$(id).disabled=!result
+ }
+ function changed(){dirty=true;status('方案有修改');update()}
+ function renderRows(expanded=-1){
+  const root=$('bpRows');root.replaceChildren()
+  model.topics.forEach((t,i)=>{
+   const row=node3('details'),heading=node3('summary'),label=node3('b'),line=node3('div')
+   row.open=i===expanded;line.className='bpLine'
+   const name=node3('input'),role=node3('select'),priority=node3('input'),lock=node3('input')
+   for(const [field,title] of [[name,'章名'],[role,'类型'],[priority,'重要性'],[lock,'锁定页数']]){
+    field.title=title;field.setAttribute('aria-label',title);line.append(field)
+   }
+   priority.type=lock.type='number';priority.min='1';priority.max='5';lock.min='0';lock.placeholder='自动'
+   options(role,budgetRoles);role.value=t.role;name.value=t.name;priority.value=t.priority;lock.value=t.locked??''
+   const describe=()=>{label.textContent=(i+1)+'　'+t.name;label.style.fontSize='inherit'}
+   describe();heading.append(node3('span'),label)
+   const points=node3('textarea')
+   points.value=t.points.map(p=>p.claim+'｜'+p.evidence).join('\n')
+   points.setAttribute('aria-label',t.name+'的观点和证据')
+   const actions=node3('nav')
+   function move(offset){
+    if(!offset){model.topics.splice(i,1)}
+    else if(model.topics[i+offset]){model.topics.splice(i,1);model.topics.splice(i+offset,0,t)}
+    renderRows(i+offset);changed()
+   }
+   actions.append(node3('p','重要性 '+t.priority+' / 5　·　'+(t.locked==null?'自动分配':'已锁定 '+t.locked+' 页')),action('上移',()=>move(-1)),action('下移',()=>move(1)),action('移除',()=>move(0)))
+   row.oninput=()=>{
+    t.name=name.value;t.role=role.value;t.priority=Number(priority.value);t.locked=lock.value===''?null:Number(lock.value)
+    t.points=points.value.split(/\r?\n/).filter(s=>s.trim()).map(s=>{
+     const at=s.indexOf('｜')
+     return {claim:at<0?s:s.slice(0,at),evidence:at<0?'':s.slice(at+1)}
+    })
+    describe();actions.firstChild.textContent='重要性 '+t.priority+' / 5　·　'+(t.locked==null?'自动分配':'已锁定 '+t.locked+' 页');changed()
+   }
+   row.append(heading,line,node3('p','每行一项，按讲述顺序填写「判断｜证据」。'),points,actions)
+   root.append(row)
+  })
+ }
+ function fill(spec){
+  model=structuredClone(spec)
+  $('bpMinutes').value=model.minutes;$('bpTotal').value=model.pages??''
+  $('bpAudience').value=model.audience;$('bpGoal').value=model.goal
+  renderRows();update()
+ }
+ async function readPlan(){
+  if(dirty&&!confirm('读取共享方案将替换未保存的策划，继续吗？'))return
+  try{
+   const old=JSON.stringify(model),r=await open.syncPlan()
+   if(old!==JSON.stringify(model))return status('读取期间发生编辑，请重新读取')
+   loaded=true;revision=r.planRevision;$('bpVersion').textContent='P'+revision
+   if(revision){fill(r.spec);dirty=false;status('已读取 P'+revision)}
+   else status('项目暂无方案，当前为本地草稿')
+  }catch(e){status(e.message)}
+ }
+ async function show(){
+  if(!model){
+   options($('bpAudience'),budgetAudiences);options($('bpGoal'),budgetGoals)
+   fill(JSON.parse(await get('/budget-example')))
+   status('示例 · 复核记录')
+  }
+  $('bpRead').hidden=$('bpSave').hidden=!open.syncPlan
+  box.showModal()
+  if(open.syncPlan&&!dirty&&(!loaded||open.planRevision!==revision))await readPlan()
+ }
+ open.onclick=$('bpInside').onclick=show
+ $('bpClose').onclick=()=>box.close()
+ $('bpSettings').oninput=changed
+ $('bpRead').onclick=readPlan
+ $('bpSave').onclick=async()=>{
+  const current=result
+  try{
+   const data=await open.syncPlan({base:revision,spec:current.spec})
+   loaded=true
+   revision=data.planRevision;dirty=current!==result
+   $('bpVersion').textContent='P'+revision
+   status('已保存 P'+revision+(dirty?'，仍有新修改':''))
+  }catch(e){status(e.message)}
+ }
+ $('bpAdd').onclick=()=>{
+  model.topics.push({name:'新章节 '+(model.topics.length+1),role:'result',priority:3,points:[]})
+  renderRows(model.topics.length-1);changed();$('bpRows').lastChild.querySelector('input').focus()
+ }
+ $('bpFile').onchange=async e=>{
+  try{
+   const raw=JSON.parse(await e.target.files[0].text())
+   const next=planBudget(raw.spec??raw)
+   if(!dirty||confirm('替换当前未保存方案？')){fill(next.spec);changed()}
+  }catch(e){status(e.message)}finally{e.target.value=''}
+ }
+ $('bpDownload').onclick=()=>save(JSON.stringify(result,null,2),'plan.json')
+ $('bpDemo').onclick=async()=>{
+  if(dirty&&!confirm('替换当前未保存的策划？'))return
+  try{
+   const spec=JSON.parse(await get('/defense-example'))
+   fill(spec);changed();status('答辩示例 · 模拟数据')
+  }catch(e){status(e.message)}
+ }
+ $('bpExtract').onclick=()=>{
+  try{
+   const material=$('material').value.trim()
+   if(!material){box.close();showPlan();planState('请先粘贴材料或导入 PDF，再点「篇幅策划」提取。');$('material').focus();return}
+   if(dirty&&!confirm('用材料替换当前未保存的章节？'))return
+   model.topics=extractTopics(material)
+   renderRows(0);changed();status('按标题或段落提取，请核对判断与证据')
+  }catch(e){status(e.message)}
+ }
+ $('bpUse').onclick=async()=>{
+  if(plannerBusy)return status('材料正在试排，请稍候')
+  try{
+   const draft=budgetDraft(result)
+   if(proposals.length&&!confirm('替换材料策划中的草稿？工作台原稿会保留。'))return
+   activeBudget=result;proposals=draft;displayProposals()
+   box.close();showPlan();await verifyAll(false)
+  }catch(e){status(e.message)}
+ }
 }
 
 if(typeof location!=='undefined'&&location.hostname==='127.0.0.1'&&location.protocol==='http:'){

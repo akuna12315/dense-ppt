@@ -1,0 +1,18 @@
+{
+  "minutes": 5,
+  "audience": "expert",
+  "goal": "progress",
+  "topics": [
+    {"name":"复核范围","role":"background","priority":2,"locked":1,"points":[
+      {"claim":"三类问题按同一口径复核","evidence":"虚构算例选取同一批 120 条记录，逐条核对必填字段、计量单位与原始凭证。"}]},
+    {"name":"校核方法","role":"method","priority":3,"points":[
+      {"claim":"缺测和零值分开记录","evidence":"缺少必填值时保留缺失原因，待数据提供方确认后补录。"},
+      {"claim":"单位换算保留原始值","evidence":"比较前统一量纲，保留原始读数、参数字典版本和换算依据。"}]},
+    {"name":"修订效果","role":"result","priority":5,"points":[
+      {"claim":"字段缺失从 12 条降至 2 条","evidence":"复核记录中仍有两条等待责任人补齐字段并说明缺失原因。"},
+      {"claim":"单位不一致从 8 条降至 1 条","evidence":"最后一条记录的原始单位仍需由数据提供方确认。"},
+      {"claim":"追溯问题占剩余问题的一半","evidence":"剩余 6 条中，3 条缺少有效的来源凭证。"}]},
+    {"name":"后续处理","role":"action","priority":4,"points":[
+      {"claim":"先补齐三条来源凭证","evidence":"按记录号关联原始凭证和处理日志，再逐条核对时间与版本。"}]}
+  ]
+}

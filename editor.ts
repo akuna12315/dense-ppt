@@ -39,7 +39,7 @@ export async function edit(store:any,action:string,input:string|undefined,opts:M
  }
  const original=markdown?layout(markdown):[]
  if(doc.pages.length!==original.length)throw Error('分页不明确，请检查分隔符')
- if(action==='brief')return {...info,tasks:store.tasks(revision),pages:original.map(describe)}
+ if(action==='brief')return {...info,planRevision:store.status().planRevision,tasks:store.tasks(revision),pages:original.map(describe)}
  const pageIndex=(n:number)=>{
   if(!Number.isSafeInteger(n)||!original[n-1])throw Error('无效页码 '+n)
   return n-1

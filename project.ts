@@ -2,6 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
+import {planBudget} from './web/budget.js'
 import {layout} from './engine.ts'
 import {splitTheme,documentText} from './web/protocol.js'
 export function projectStore(location:string){
@@ -34,6 +35,29 @@ export function projectStore(location:string){
   finally{fs.rmSync(tmp,{force:true})}
   return value
  }
+ const planNumber=()=>!fs.existsSync(root)?0:fs.readdirSync(root).reduce((n,f)=>Math.max(n,Number(/^plan(\d+)\.json$/.exec(f)?.[1]||0)),0)
+ function plan(n=planNumber()){
+  if(!Number.isSafeInteger(n)||n<0||n>planNumber())throw Error('篇幅方案版本不存在')
+  return n?read(path.join(root,'plan'+n+'.json')):{planRevision:0}
+ }
+ function savePlan(base:number,input:any,author='Agent'){
+  const checkPlan=()=>{
+   const current=planNumber()
+   if(!Number.isSafeInteger(base)||base!==current)throw Object.assign(Error('方案冲突，请先读取 P'+current+' 并合并修改'),{current})
+  }
+  checkPlan()
+  const result={planRevision:base+1,author,...planBudget(input)}
+  const data=JSON.stringify(result)
+  if(Buffer.byteLength(data)>5000000)throw Error('篇幅方案过大，请先提炼观点')
+  ensure()
+  const tmp=path.join(root,randomUUID()+'.tmp')
+  try{
+   fs.writeFileSync(tmp,data,{flag:'wx'})
+   fs.linkSync(tmp,path.join(root,'plan'+(base+1)+'.json'))
+  }catch(e){if(e.code==='EEXIST')checkPlan();throw e}
+  finally{fs.rmSync(tmp,{force:true})}
+  return result
+ }
  function status(){
   const revision=latest()
   let activity=null
@@ -45,7 +69,7 @@ export function projectStore(location:string){
    const {author,count,updated}=snapshot(revision)
    cached={revision,author,count,updated}
   }
-  return {project:path.basename(dir),...cached,activity,waiting:openTasks().length}
+  return {project:path.basename(dir),...cached,planRevision:planNumber(),activity,waiting:openTasks().length}
  }
  function commit(base:number,input:string,author='Agent'){
   check(base)
@@ -90,5 +114,5 @@ export function projectStore(location:string){
   fs.writeFileSync(path.join(root,id+'.task.done'),JSON.stringify({revision:base}),{flag:'wx'})
   return {id,revision:base}
  }
- return {dir,check,progress,status,commit,snapshot,request,tasks,resolve}
+ return {dir,check,progress,status,commit,snapshot,request,tasks,resolve,plan,savePlan}
 }

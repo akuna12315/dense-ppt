@@ -605,6 +605,15 @@ test('网页同步与独立 Agent 进程往返，进度、冲突、检出、导�
   global.setInterval=orig.setInterval
   assert.equal(agent('status').revision,0)
   assert.equal((await fetch('/sync/status')).status,400)
+  assert.equal((await fetch('/sync/plan')).status,400)
+  const access=$('budgetOpen').syncPlan
+  assert.equal((await access()).planRevision,0)
+  assert.equal((await access({base:0,spec:demoSpec()})).planRevision,1)
+  assert.equal(agent('plan-show').pages,6)
+  assert.equal(agent('plan-save',path.resolve('examples/defense.json'),'--base','1').planRevision,2)
+  await assert.rejects(access({base:1,spec:demoSpec()}),/方案冲突/)
+  assert.equal((await access()).pages,16)
+  assert.equal(agent('status').revision,0)
   fs.writeFileSync(path.join(dir,'draft.md'),sample6)
   assert.equal(agent('publish','draft.md','--base','0').revision,1)
   agent('progress','核对版式','--percent','65','--base','1')
@@ -720,4 +729,100 @@ test('对照报告列出新增与消除的提示',()=>{
   assert.ok(diff('1','2').cleared.length>0)
   assert.deepEqual(diff('1','2').cleared,diff('2','3').added)
  }finally{fs.rmSync(dir,{recursive:true,force:true})}
+})
+
+import {planBudget,budgetDraft,extractTopics} from './web/budget.js'
+const demoSpec=()=>JSON.parse(readFixture('examples/budget.json'))
+test('篇幅自动分配守住时长、章节和观点容量',()=>{
+ for(const minutes of [1,3,5,10,15,30,60]){
+  const p=planBudget({...demoSpec(),minutes})
+  assert.equal(p.pages,p.outline.length)
+  assert.ok(p.pages<=7)
+  assert.equal(p.chapters[0].pages,1)
+  assert.equal(p.outline.reduce((n,o)=>n+o.seconds,0),minutes*60)
+  assert.equal(p.chapters.reduce((n,o)=>n+o.seconds,0),minutes*60)
+  assert.deepEqual(p.outline.map(o=>o.page),Array.from({length:p.pages},(_,i)=>i+1))
+ }
+})
+test('听众、目的与章节优先级改变取舍，重复观点不拆成新页',()=>{
+ const s=demoSpec()
+ s.topics=s.topics.slice(1);s.pages=1
+ s.topics.forEach(t=>t.priority=3)
+ s.goal='defense'
+ assert.equal(planBudget(s).outline[0].chapter,'校核方法')
+ s.audience='manager';s.goal='decision'
+ assert.equal(planBudget(s).outline[0].chapter,'修订效果')
+ s.topics[2].priority=5
+ assert.equal(planBudget(s).outline[0].chapter,'后续处理')
+ s.topics[1].points.push(s.topics[0].points[0])
+ assert.throws(()=>planBudget(s),/观点重复/)
+})
+test('锁定页数只重算其他章节，0 排除，预算冲突不放宽',()=>{
+ const s=demoSpec();s.pages=5;s.topics[2].locked=2
+ assert.deepEqual(planBudget(s).chapters.map(t=>t.pages),[1,1,2,1])
+ s.topics[1].locked=0
+ assert.throws(()=>planBudget(s),/还缺/)
+ s.pages=4
+ assert.equal(planBudget(s).omitted[0].name,'校核方法')
+ s.pages=2
+ assert.throws(()=>planBudget(s),/已锁定/)
+ s.topics[1].locked=-1
+ assert.throws(()=>planBudget(s),/锁定页数/)
+})
+test('提取保留页码线索，证据缺失时禁止生成空白草稿',()=>{
+ const topics=extractTopics('【第 3 页】\r\n# 方法\r\n样本分组｜按时间切分\r\n# 结果\r\n结果稳定。峰值未越界。')
+ assert.equal(topics[0].points[0].evidence,'按时间切分【第 3 页】')
+ const p=planBudget({...demoSpec(),topics})
+ assert.equal(budgetDraft(p).length,2)
+ topics[1].points[0].evidence=''
+ assert.throws(()=>budgetDraft(planBudget({...demoSpec(),topics})),/缺少支撑/)
+})
+test('密集章节保留备选观点并给出提醒',()=>{
+ const s=demoSpec()
+ s.topics=[{name:'验证',role:'result',points:s.topics.flatMap(t=>t.points)}]
+ const p=planBudget({...s,pages:1})
+ assert.equal(p.outline[0].reserve.length,3)
+ assert.match(p.warnings.join(' '),/备选/)
+ assert.equal(budgetDraft(p)[0].refs.length,4)
+})
+test('方案可独立保存，过期写入不覆盖人工修改',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'bud-')),s=projectStore(dir)
+ try{
+  assert.equal(s.plan().planRevision,0)
+  s.savePlan(0,demoSpec())
+  s.savePlan(1,{...demoSpec(),minutes:3},'编辑器')
+  assert.throws(()=>s.savePlan(1,demoSpec()),/方案冲突/)
+  assert.equal(s.plan().seconds,180)
+  assert.equal(s.plan(1).seconds,300)
+  assert.equal(s.status().revision,0)
+  assert.equal(s.status().planRevision,2)
+ }finally{fs.rmSync(dir,{recursive:true,force:true})}
+})
+test('Agent 预演、发布方案、生成草稿和按预算发布，拒绝旧方案及错页',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'budget-'))
+ const run=(...args)=>JSON.parse(spawnSync(process.execPath,[path.resolve('agent.ts'),...args,'--project',dir],{cwd:dir,encoding:'utf8'}).stdout)
+ try{
+  const spec=path.resolve('examples/budget.json')
+  const p=run('plan',spec,'--out','p.json')
+  assert.equal(p.pages,6)
+  assert.equal(run('plan-show').planRevision,0)
+  assert.equal(run('plan-save','p.json','--base','0').planRevision,1)
+  assert.equal(run('plan-draft','--plan','1','--out','draft.md').pages,6)
+  assert.equal(run('publish',path.resolve('example.json'),'--base','0','--plan','1').ok,false)
+  assert.equal(run('publish','draft.md','--base','0','--plan','1').count,6)
+  run('plan-save',spec,'--base','1')
+  assert.equal(run('render','--base','1','--plan','1','--out','stale.pptx').ok,false)
+  assert.ok(!fs.existsSync(path.join(dir,'stale.pptx')))
+  assert.equal(run('brief').planRevision,2)
+ }finally{fs.rmSync(dir,{recursive:true,force:true})}
+})
+test('同一答辩素材随时间缩放，保留结论和两组验证，草稿可排版',()=>{
+ const spec=JSON.parse(readFixture('examples/defense.json'))
+ for(const [minutes,pages] of [[5,5],[10,11],[15,16]]){
+  const result=planBudget({...spec,minutes})
+  assert.equal(result.pages,pages)
+  assert.equal(result.chapters.filter(c=>c.role==='result'&&c.pages>0).length,2)
+  assert.equal(result.outline.at(-1).chapter,'结论和边界')
+  assert.equal(layout(budgetDraft(result).map(p=>p.md).join('\n---\n')).length,pages)
+ }
 })

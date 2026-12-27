@@ -25,7 +25,15 @@ export async function connect({$,getPage=()=>1,read,apply,save,valid,busy}){
   if(!r.ok)throw Error(await r.text())
   return r.json()
  }
+ $('budgetOpen').syncPlan=async data=>{
+  if(!session)throw Error('请先连接项目')
+  const result=await call('plan',data?{...data,session}:undefined)
+  if(!data&&session!==result.session)throw Error('服务已重启，请刷新')
+  return result
+ }
  function paint(s){
+  $('budgetOpen').planRevision=s.planRevision
+  $('budgetOpen').textContent='篇幅策划'+(s.planRevision?' · P'+s.planRevision:'')
   $('requestAgent').textContent='交给 Agent'+(s.waiting?' · 待办 '+s.waiting:'')
   info.textContent=s.project+' · R'+s.revision
   const a=s.activity

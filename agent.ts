@@ -1,4 +1,5 @@
 import {review,compareReview} from './review.ts'
+import {planBudget,budgetDraft} from './web/budget.js'
 import {edit} from './editor.ts'
 import {projectStore} from './project.ts'
 // Standalone agent interface. Relative paths belong to the caller's working directory.
@@ -17,7 +18,7 @@ function options(){
  const args=new Map<string,string>()
  for(let i=0;i<flags.length;i+=2){
   const k=flags[i],v=flags[i+1]
-  if(!['--out','--choices','--project','--base','--revision','--percent','--page'].includes(k)||!v||v.startsWith('--')||args.has(k))throw Error('参数错误 '+k)
+  if(!['--out','--choices','--project','--base','--revision','--percent','--page','--plan'].includes(k)||!v||v.startsWith('--')||args.has(k))throw Error('参数错误 '+k)
   args.set(k,v)
  }
  return args
@@ -25,10 +26,34 @@ function options(){
 async function main(){
  if(action==='components'){
   if(input&&!Object.hasOwn(components,input))throw Error('未知版式 '+input)
-  return reply({ok:true,version:'0.7.7',components:Object.entries(components).filter(([k])=>!input||input===k).map(([layout,[name,min,max,usage]])=>({layout,name,min,max:max||null,usage,...(input?{example:{version:'0.7.3',theme:'blue',pages:[componentSample(layout)]}}:{})}))})
+  return reply({ok:true,version:'0.8.0',components:Object.entries(components).filter(([k])=>!input||input===k).map(([layout,[name,min,max,usage]])=>({layout,name,min,max:max||null,usage,...(input?{example:{version:'0.7.3',theme:'blue',pages:[componentSample(layout)]}}:{})}))})
  }
  const opts=options(),output=opts.get('--out')
  const store=opts.has('--project')?projectStore(opts.get('--project')!):null
+ if(action==='plan-draft'){
+  if(!store||input||!output||!output.endsWith('.md')||[...opts.keys()].some(k=>!['--project','--out','--plan'].includes(k)))throw Error('需要 --plan N --out 新文件.md 和共享项目')
+  const plan=store.plan()
+  if(!plan.planRevision||Number(opts.get('--plan'))!==plan.planRevision)throw Error('请先读取当前方案 P'+plan.planRevision)
+  const md=budgetDraft(plan).map(p=>p.md).join('\n---\n')+'\n'
+  if(layout(md).length!==plan.pages)throw Error('草稿页数与方案不一致')
+  fs.writeFileSync(output,md,{flag:'wx'})
+  return reply({ok:true,planRevision:plan.planRevision,pages:plan.pages,warnings:plan.warnings,file:path.resolve(output)})
+ }
+ if(['plan','plan-save','plan-show'].includes(action)){
+  const allowed={'plan':['--out'],'plan-save':['--base'],'plan-show':['--revision']}[action]
+  for(const k of opts.keys())if(k!=='--project'&&!allowed.includes(k))throw Error('不支持参数 '+k)
+  if(action!=='plan'&&!store)throw Error('需要 --project 项目目录')
+  if(action==='plan-show'){
+   if(input)throw Error('plan-show 不接受文稿')
+   return reply({ok:true,...store!.plan(opts.has('--revision')?Number(opts.get('--revision')):undefined)})
+  }
+  if(!input)throw Error('需要篇幅方案 JSON 文件或 -')
+  const data=JSON.parse(fs.readFileSync(input==='-'?0:input,'utf8').replace(/^\uFEFF/,''))
+  const value=action==='plan'?planBudget(data.spec??data):store!.savePlan(Number(opts.get('--base')),data.spec??data)
+  if(output)fs.writeFileSync(output,JSON.stringify(value,null,2),{flag:'wx'})
+  return reply({ok:true,...value})
+ }
+ if(opts.has('--plan')&&(!store||!['publish','render','inspect'].includes(action)))throw Error('--plan 仅用于共享项目的检查、发布或导出')
  if(action==="review-diff"){if(!store||input)throw Error("review-diff 需要共享项目");return reply(compareReview(store,opts))}
  if(action==='review'){if(!store||input)throw Error('review 需要共享项目和 --base N');return reply(await review(store,opts))}
  if(['brief','page','diff','preview-patch','patch','resolve'].includes(action)){
@@ -65,8 +90,14 @@ async function main(){
  if(snap&&choiceFile)throw Error('项目稿已固定版式，请先 checkout 后修改')
  const {markdown,report}=snap?{markdown:raw,report:[]} : await selectPages(documentText(raw),picks)
  const pages=layout(markdown)
+ const planRevision=opts.has('--plan')?Number(opts.get('--plan')):undefined
+ if(planRevision!==undefined){
+  const plan=store!.plan()
+  if(!planRevision||plan.planRevision!==planRevision)throw Error('篇幅方案已变化，请先读取 P'+plan.planRevision)
+  if(plan.pages!==pages.length)throw Error('P'+planRevision+' 计划 '+plan.pages+' 页，实际 '+pages.length+' 页，请调整后重试')
+ }
  const summary=pages.map((p,i)=>({page:i+1,...report[i],theme:p.theme,mode:p.mode,arrangement:p.arrangement,structure:structureReview(p),warnings:p.warnings,review:p.regions.filter(r=>r.advice).map(r=>({name:r.name,advice:r.advice}))}))
- const result={ok:true,action,count:pages.length,pages:summary,revision:snap?.revision}
+ const result={ok:true,action,planRevision,count:pages.length,pages:summary,revision:snap?.revision}
  if(action==='publish'){
   const info=store!.commit(base,markdown)
   return reply({...result,...info})

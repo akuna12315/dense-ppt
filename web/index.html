@@ -46,9 +46,49 @@ dialog{max-height:92vh;overflow:auto}#editor{min-height:250px}#imageLabel{font-s
 #compareBox div{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 #compareBox textarea{height:50vh;color:#183550;background:white;resize:vertical;padding:12px}
 #compareBox nav{margin:12px 0}
+#budget{width:min(1250px,96vw);padding:0;background:white;color:#18354b;max-height:94vh}
+#budget>nav,#bpSettings{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:14px 20px;border-bottom:1px solid #d3dfea}
+#bpSettings{background:#edf4fa}
+#bpSettings label{padding:0;border:0;background:transparent;cursor:auto}
+#budget input,#budget select,#budget textarea{color:#153753;background:#fff;border:1px solid #b5c7d6;padding:7px;font:inherit;border-radius:4px;min-width:0}
+#bpGrid{display:grid;grid-template-columns:1.15fr 1fr}
+#bpGrid>div{padding:16px 20px;min-width:0;max-height:59vh;overflow:auto;border-bottom:1px solid #dbe6ef}
+#bpGrid>div+div{border-left:1px solid #dbe6ef}
+#bpGrid nav{min-height:40px}
+#bpGrid p{margin:7px 0;color:#466175}
+#bpGrid strong{font-size:17px}
+#bpRows details,#bpOutline article{padding:12px 0;border-bottom:1px solid #dae4ed}
+#bpRows summary{cursor:pointer;font-weight:bold;font-size:16px;color:#153b68;overflow-wrap:anywhere}
+#bpRows summary span{float:right;color:#057568;font-size:14px}
+#bpRows .bpLine{display:grid;grid-template-columns:1fr 84px 76px 76px;gap:6px;margin-top:10px}
+#bpRows input[type=number]{width:100%;box-sizing:border-box}
+#bpRows textarea{height:130px;line-height:1.6;margin:4px 0}
+#bpOutline article{overflow-wrap:anywhere;line-height:1.55}
+#bpOutline h4{font-size:16px;margin:5px 0;color:#142f4c}
+#bpOutline small,#bpTime,#bpCount{color:#18615e;font-size:14px;font-weight:600}
+#bpWarnings{color:#88510b;max-height:94px;overflow:auto;line-height:1.6}
+#bpStatus{font-weight:500;color:#235883;max-width:50%}
+@media(max-width:950px){#bpGrid{grid-template-columns:1fr}#bpGrid>div{max-height:45vh}header{flex-wrap:wrap;height:auto}}
 </style>
-<header><b>Dense-PPT</b><small>0.7.7</small><strong></strong><button id="planOpen">材料策划</button><label>导入 PDF<input hidden id="pdf" type="file" accept=".pdf"></label><label>打开文稿<input hidden id="md" type="file" accept=".md,.txt,.json,.mmd,.mermaid"></label><button id="sourceOpen">JSON / Mermaid</button><button id="save">保存文稿</button><button id="export" class="primary">导出 PPTX</button></header>
+<header><b>Dense-PPT</b><small>0.8.0</small><strong></strong><button id="budgetOpen">篇幅策划</button><button id="planOpen">材料策划</button><label>导入 PDF<input hidden id="pdf" type="file" accept=".pdf"></label><label>打开文稿<input hidden id="md" type="file" accept=".md,.txt,.json,.mmd,.mermaid"></label><button id="sourceOpen">JSON / Mermaid</button><button id="save">保存文稿</button><button id="export" class="primary">导出 PPTX</button></header>
 <div id="syncBar" hidden><b id="syncInfo" style="font-size:15px">本机项目</b><span id="syncJob"></span><progress hidden id="syncMeter" max="100"></progress><span id="syncState" role="status">正在连接…</span><button id="compareRev" hidden>对照两稿</button><button id="requestAgent">交给 Agent</button><button id="saveRev">立即同步</button><button id="prevRev">下载历史稿</button></div>
+<dialog id="budget" aria-labelledby="budgetTitle">
+<nav><b id="budgetTitle">篇幅策划</b><strong id="bpVersion"></strong><button id="bpRead">读取共享方案</button><button id="bpSave">保存到项目</button><button id="bpClose">关闭</button></nav>
+<div id="bpSettings">
+<label>汇报时长 <input id="bpMinutes" type="number" min="1" max="240"> 分钟</label>
+<label>听众 <select id="bpAudience"></select></label>
+<label>目的 <select id="bpGoal"></select></label>
+<label>总页数 <input id="bpTotal" type="number" min="1" max="200" placeholder="自动"></label>
+<strong id="bpCount"></strong>
+</div>
+<div id="bpGrid">
+<div><nav><strong>章节分配</strong><button id="bpDemo">答辩示例</button><button id="bpExtract">从材料提取</button><button id="bpAdd">＋ 章节</button></nav>
+<p>展开章节可改观点。重要性 1–5，指定页数即锁定，清空恢复自动，填 0 暂不讲。</p>
+<div id="bpRows"></div></div>
+<div><nav><strong>逐页大纲</strong><span id="bpTime"></span></nav><div id="bpWarnings" role="status"></div><div id="bpOutline"></div></div>
+</div>
+<nav><label>导入方案<input type="file" id="bpFile" accept=".json" hidden></label><button id="bpDownload">保存 JSON</button><strong id="bpStatus" role="status"></strong><button class="primary" id="bpUse">生成材料草稿</button></nav>
+</dialog>
 <dialog id="compareBox"><nav><strong>同一份稿件有两处修改</strong><button id="cancelMerge">稍后处理</button></nav><p>左侧可以手动合并，右侧是项目中较新的版本。发布会保留历史版本。</p><div><span>本地稿 · 可编辑</span><span id="remoteTitle"></span><textarea id="localCopy" aria-label="本地稿"></textarea><textarea id="remoteCopy" readonly aria-label="项目稿"></textarea></div><nav><button id="useRemote">下载本地稿并采用项目稿</button><button class="primary" id="useMine">将左侧发布为新版</button></nav></dialog>
 <main><section><nav><strong>Markdown 文稿</strong><button id="undo">撤回替换</button><button id="healthExample">双栏示例</button><button id="sample">模拟电池</button></nav><div class="reading" role="group" aria-label="文稿显示设置"><button id="smaller" aria-label="缩小字号">A−</button><span id="fontValue" aria-live="polite">17 px</span><button id="larger" aria-label="放大字号">A+</button><button id="strong" title="选中正文后点击，再次点击取消" style="color:#13578b;font-weight:bold">强调</button><button id="positive" style="color:#087049;font-weight:bold" title="标出已验证的优势或改善">优点</button><button id="alertMark" style="color:#b12732;font-weight:bold" title="只用于问题或特别提醒">警示</button><button id="contrast" aria-pressed="false">深色底</button></div><button id="designStart">版式示例</button> <button id="flowStart">流程图示例</button> <select id="bulletStyle" aria-label="项目符号" style="margin-bottom:6px;font-size:14px"><option value="">项目符号 · 选中正文行</option><option>•</option><option>■</option><option>◆</option><option>□</option><option>✓</option><option>➢</option><option>·</option><option value="auto">恢复自动</option></select><textarea aria-label="Markdown 文稿" id="editor" spellcheck="false"></textarea><div>选中关键词后点击“强调”。流程页和数据页均可配图。用 + 写读图结论，% 写图例。</div></section>
 <section><nav><strong>页面预览</strong><button id="smartPage" title="按当前页内容重新试排">本页试排</button><select id="relation" aria-label="本页内容关系"><option value="auto">自动布局</option><option value="process">步骤流程</option><option value="parallel">并列分栏</option><option value="cards">并列卡片</option><option value="cause">因果关系</option><option value="grid">四宫格</option><option value="layers">分层架构</option><option value="timeline">时间轴</option></select><select id="viewType" hidden aria-label="数据展示方式" style="color:#132e47;background:white;padding:8px;border:1px solid #94a3b8;border-radius:5px;font:inherit"><option value="table">表格</option><option value="columns">竖向柱状图</option></select><span id="mode"></span><label id="imageLabel">配图<input type="file" id="imageFile" accept="image/png,image/jpeg" hidden></label><button id="focusMode">放大预览</button><button id="json">布局 JSON</button></nav><div id="themeBar"><span>整套配色</span><select id="theme" aria-label="整套幻灯片配色"></select><button id="compareThemes">配色对比</button><div id="inks" aria-label="当前主题色"></div></div><div id="view"></div><div id="explain"></div><footer><button id="regions">分区检查</button><button id="prev">上一页</button><span id="count"></span><button id="next">下一页</button></footer><div id="status"></div></section></main>
@@ -59,7 +99,7 @@ dialog{max-height:92vh;overflow:auto}#editor{min-height:250px}#imageLabel{font-s
 <p id="sourceError" role="alert"></p><nav><span>支持 LR、RL、TD、TB、BT 方向</span><strong></strong><button id="sourceSave">保存页面 JSON</button><button class="primary" id="sourceApply">应用到工作台</button></nav></dialog>
 <dialog id="regionView"><nav><h2>本页信息密度</h2><strong></strong><button id="regionClose">关闭</button></nav>
 <p>按每行文字的估算宽度和行高、表格与图像的实际外框计算占用率。底色、分隔线和箭头不计入。低于 35% 或连续纵向空白超过两行时提示复核。相似句按词组、数值和方向词筛查，图片按外沿留白估算。请核对提示后再改稿。</p>
-<div id="zones"></div></dialog><dialog id="planner"><nav><h2>材料策划</h2><strong></strong><button id="planClose">关闭</button></nav>
+<div id="zones"></div></dialog><dialog id="planner"><nav><h2>材料策划</h2><strong></strong><button id="bpRelease" hidden>解除篇幅约束</button><button id="bpInside">篇幅策划</button><button id="planClose">关闭</button></nav>
 <div class="columns"><article><strong>01　材料与证据</strong>
 <p class="muted">联合策划会用当前选表和勾选图重新生成方案。未勾选时按图题匹配。离线策划仅生成文字。</p>
 <div class="row"><button id="readPdf">选择 PDF</button><button id="demoText">载入模拟材料</button></div>
