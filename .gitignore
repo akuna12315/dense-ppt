@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.dense-ppt/
+.env*
+*.local.*
+*.pptx
+*.pdf
+review-*/
+out/
+*.log
+.DS_Store
+web/pdf*.mjs
+web/pdfjs-LICENSE.txt
+web/cmaps/

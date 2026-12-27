@@ -1,0 +1,95 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="only light"><title>Dense-PPT · 文稿工作台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px system-ui,"Microsoft YaHei";color:#18354b;background:#edf1f4}
+header,nav,footer{display:flex;align-items:center;gap:10px}header{height:68px;padding:0 24px;background:#112c43;color:white}b{font-size:21px}small{color:#9adbd1}button,label{border:1px solid #c8d5df;padding:8px 13px;background:white;color:#193a52;cursor:pointer;border-radius:5px;font:inherit}button:hover,label:hover{border-color:#00ad98}button.primary{background:#00786f;color:white;border-color:#00786f}button:disabled{opacity:.5}main{display:grid;grid-template-columns:35% 65%;min-height:calc(100vh - 68px)}section{padding:22px;min-width:0}section:first-child{background:white}textarea{width:100%;resize:vertical;border:1px solid #dae2e8;border-radius:5px;padding:14px;font:14px/1.8 Consolas,"Microsoft YaHei",sans-serif;color:#17344b;margin-top:12px;height:calc(100vh - 205px)}nav{flex-wrap:wrap}strong{margin-right:auto}svg{width:100%;background:white;box-shadow:0 4px 20px #20385314;margin:18px 0;display:block}#status{margin-top:14px;color:#00786f}input[type=number]{width:68px;padding:7px}dialog{width:680px;border:none;border-radius:10px;color:inherit}dialog textarea{height:38vh}dialog::backdrop{background:#102b4188}p{line-height:1.6}#error{color:#b44728}footer{justify-content:center}@media(max-width:850px){main{display:block}textarea{height:35vh}header{height:auto;flex-wrap:wrap;padding:14px}}
+
+:root{color-scheme:only light}
+#editor{appearance:none;color-scheme:only light;background:#fff!important;color:#101828!important;-webkit-text-fill-color:#101828!important;caret-color:#005ec2!important;font:17px/1.75 "Microsoft YaHei",system-ui,sans-serif;display:block;border:1px solid #94a3b8;padding:16px;margin:0 0 10px;scrollbar-color:#64748b #f1f5f9;height:calc(100vh - 255px);min-height:280px}
+#editor:focus{outline:3px solid #b7d9ff;outline-offset:1px;border-color:#005ec2}
+#editor::selection{background:#b5d8ff;color:#101828;-webkit-text-fill-color:#101828}
+.reading{margin:12px 0;display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.reading button{padding:5px 10px;min-height:34px}
+#fontValue{min-width:42px;text-align:center;font-variant-numeric:tabular-nums}
+#contrast{margin-left:auto}
+#editor[data-dark="yes"]{color-scheme:dark;background:#111827!important;color:#f8fafc!important;-webkit-text-fill-color:#f8fafc!important;caret-color:#67e8f9!important;scrollbar-color:#94a3b8 #1e293b}
+#editor[data-dark="yes"]::selection{background:#2350a0;color:#fff;-webkit-text-fill-color:white}
+@media(forced-colors:active){#editor,#editor[data-dark="yes"]{-webkit-text-fill-color:currentColor!important;color:CanvasText!important;background:Canvas!important;caret-color:auto!important}}
+@media(min-width:851px){main{grid-template-columns:minmax(385px,38%) 1fr}}
+@media(max-width:850px){#editor{height:43vh}section{padding:14px}}
+select{font:inherit;color:#132e47;background:white;padding:8px;border:1px solid #94a3b8;border-radius:5px}
+#explain{color:#37566a;margin:0 0 12px}#mode{color:#006760;font-weight:600}
+body.large main{display:block;max-width:1450px;margin:auto}body.large section:first-child{display:none}
+body.large svg{max-height:calc(100vh - 290px)}#status[role=alert]{color:#972811}
+dialog{max-height:92vh;overflow:auto}#editor{min-height:250px}#imageLabel{font-size:14px}#planner{width:min(1180px,96vw);padding:0;color:#18354b;background:#fff;max-height:94vh}#planner nav{padding:14px 18px;border-bottom:1px solid #dae4ea}#planner h2{margin:0;font-size:19px}#planner .columns{display:grid;grid-template-columns:42% 58%;min-height:50vh}#planner article{padding:18px;min-width:0}#planner article+article{background:#eef3f6}#planner textarea{background:white;color:#132e47;-webkit-text-fill-color:#132e47;font:15px/1.65 system-ui;height:30vh;min-height:120px;margin:8px 0;padding:10px}#planner .row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}#planner .muted{font-size:13px;line-height:1.65;color:#4b6477}#planner details{margin:10px 0;font-size:14px}#planner summary{cursor:pointer;color:#006660}#planner .sheet{margin:0 0 14px;padding:14px;background:white;border:1px solid #d2dee5;border-radius:6px}#planner input[type=text]{width:100%;min-width:0;padding:7px;color:#132e47;background:white;border:1px solid #a9bbc6}#planner .thumb{width:48%;padding:6px}#planner img{width:100%;height:105px;object-fit:contain}#planner .sheet textarea{height:185px}#planNotes{white-space:pre-wrap;color:#8c400d}#planner .sticky{position:sticky;bottom:0;background:white;border-top:1px solid #dae4ea}#planner #matTable{max-width:100%}#planner button{padding:7px 10px}#planner #feedback{color:#006960;white-space:pre-wrap}#planner details p{margin:7px 0}#planner strong{font-weight:650}@media(max-width:920px){#planner .columns{display:block}header{flex-wrap:wrap;height:auto;padding:12px}}
+#regionView{width:min(900px,94vw);max-height:86vh;color:#173952;background:white}
+.areaRow{display:grid;align-items:center;gap:10px;grid-template-columns:1fr 100px 46px 2fr auto;padding:12px 0;border-bottom:1px solid #d8e4ea}
+.areaRow meter{width:100%}.areaHint{color:#924810;grid-column:1/-1}
+@media(max-width:760px){.areaRow{grid-template-columns:1fr 1fr 55px}.areaRow span:nth-child(4){grid-column:1/3}}
+.auditInfo{grid-column:1/-1;background:#f0f6f7;padding:10px;line-height:1.5}.auditInfo p{margin:5px 0}.auditInfo button{margin-left:12px}.trimBox{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:8px}.trimBox img{width:100%;background:white;border:1px solid #bbcbd3}.trimBox button{justify-self:end}
+#sourceDialog{width:min(900px,94vw);background:white;color:#142e46;border:0;padding:20px}
+#sourceText{height:50vh;width:100%;resize:vertical;box-sizing:border-box;background:white;color:#102c41;padding:14px;font:15px/1.55 monospace}
+#sourceError{color:#ab331f}header{height:auto;min-height:68px;flex-wrap:wrap}
+#themeBar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:12px 0 0;font-size:14px;font-weight:600}
+#theme{font:inherit;color:#16334b;background:white;border:1px solid #b8cbd6;border-radius:5px;padding:6px 9px}
+#inks{display:flex;gap:4px}#inks span{width:23px;height:19px;border-radius:3px}
+#view svg{margin-top:10px}
+#paletteView{width:min(1440px,96vw);padding:0 16px 16px;background:#eff3f6;color:#19364c}
+#paletteView nav{position:sticky;top:0;padding:14px 0;background:#eff3f6;z-index:1}
+#paletteGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:14px}
+#paletteGrid button{display:block;white-space:normal;background:white;color:#19364c;text-align:left;padding:9px;border:2px solid #ccd7df;width:100%}
+#paletteGrid button:is(:hover,:focus-visible,[aria-pressed=true]){border-color:#00726d}
+#paletteGrid svg{width:100%;height:auto;max-height:none;display:block;margin-top:8px}
+#sourceText{height:40vh}#sourceDialog{max-height:94vh;overflow:auto}
+#syncBar:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:9px 24px;background:#fff;border-bottom:1px solid #d6e1e9;color:#173854}
+#syncBar button{padding:5px 10px}#syncMeter{accent-color:#155c8e;width:110px}#syncState{color:#13578b;margin-right:auto}
+#compareBox{width:min(1180px,94vw);border:0;border-radius:10px;color:#193a52;background:#fff;padding:20px}
+#compareBox div{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#compareBox textarea{height:50vh;color:#183550;background:white;resize:vertical;padding:12px}
+#compareBox nav{margin:12px 0}
+</style>
+<header><b>Dense-PPT</b><small>0.7.7</small><strong></strong><button id="planOpen">材料策划</button><label>导入 PDF<input hidden id="pdf" type="file" accept=".pdf"></label><label>打开文稿<input hidden id="md" type="file" accept=".md,.txt,.json,.mmd,.mermaid"></label><button id="sourceOpen">JSON / Mermaid</button><button id="save">保存文稿</button><button id="export" class="primary">导出 PPTX</button></header>
+<div id="syncBar" hidden><b id="syncInfo" style="font-size:15px">本机项目</b><span id="syncJob"></span><progress hidden id="syncMeter" max="100"></progress><span id="syncState" role="status">正在连接…</span><button id="compareRev" hidden>对照两稿</button><button id="requestAgent">交给 Agent</button><button id="saveRev">立即同步</button><button id="prevRev">下载历史稿</button></div>
+<dialog id="compareBox"><nav><strong>同一份稿件有两处修改</strong><button id="cancelMerge">稍后处理</button></nav><p>左侧可以手动合并，右侧是项目中较新的版本。发布会保留历史版本。</p><div><span>本地稿 · 可编辑</span><span id="remoteTitle"></span><textarea id="localCopy" aria-label="本地稿"></textarea><textarea id="remoteCopy" readonly aria-label="项目稿"></textarea></div><nav><button id="useRemote">下载本地稿并采用项目稿</button><button class="primary" id="useMine">将左侧发布为新版</button></nav></dialog>
+<main><section><nav><strong>Markdown 文稿</strong><button id="undo">撤回替换</button><button id="healthExample">双栏示例</button><button id="sample">模拟电池</button></nav><div class="reading" role="group" aria-label="文稿显示设置"><button id="smaller" aria-label="缩小字号">A−</button><span id="fontValue" aria-live="polite">17 px</span><button id="larger" aria-label="放大字号">A+</button><button id="strong" title="选中正文后点击，再次点击取消" style="color:#13578b;font-weight:bold">强调</button><button id="positive" style="color:#087049;font-weight:bold" title="标出已验证的优势或改善">优点</button><button id="alertMark" style="color:#b12732;font-weight:bold" title="只用于问题或特别提醒">警示</button><button id="contrast" aria-pressed="false">深色底</button></div><button id="designStart">版式示例</button> <button id="flowStart">流程图示例</button> <select id="bulletStyle" aria-label="项目符号" style="margin-bottom:6px;font-size:14px"><option value="">项目符号 · 选中正文行</option><option>•</option><option>■</option><option>◆</option><option>□</option><option>✓</option><option>➢</option><option>·</option><option value="auto">恢复自动</option></select><textarea aria-label="Markdown 文稿" id="editor" spellcheck="false"></textarea><div>选中关键词后点击“强调”。流程页和数据页均可配图。用 + 写读图结论，% 写图例。</div></section>
+<section><nav><strong>页面预览</strong><button id="smartPage" title="按当前页内容重新试排">本页试排</button><select id="relation" aria-label="本页内容关系"><option value="auto">自动布局</option><option value="process">步骤流程</option><option value="parallel">并列分栏</option><option value="cards">并列卡片</option><option value="cause">因果关系</option><option value="grid">四宫格</option><option value="layers">分层架构</option><option value="timeline">时间轴</option></select><select id="viewType" hidden aria-label="数据展示方式" style="color:#132e47;background:white;padding:8px;border:1px solid #94a3b8;border-radius:5px;font:inherit"><option value="table">表格</option><option value="columns">竖向柱状图</option></select><span id="mode"></span><label id="imageLabel">配图<input type="file" id="imageFile" accept="image/png,image/jpeg" hidden></label><button id="focusMode">放大预览</button><button id="json">布局 JSON</button></nav><div id="themeBar"><span>整套配色</span><select id="theme" aria-label="整套幻灯片配色"></select><button id="compareThemes">配色对比</button><div id="inks" aria-label="当前主题色"></div></div><div id="view"></div><div id="explain"></div><footer><button id="regions">分区检查</button><button id="prev">上一页</button><span id="count"></span><button id="next">下一页</button></footer><div id="status"></div></section></main>
+<dialog id="paletteView" aria-labelledby="paletteTitle"><nav><strong id="paletteTitle"></strong><button id="paletteClose">取消</button></nav><div id="paletteGrid"></div></dialog><dialog id="sourceDialog"><nav><strong>页面描述</strong><button id="sourceExample">载入 JSON 示例</button><button id="sourceClose">取消</button></nav>
+<p>可编辑整份 JSON，也可直接粘贴 Mermaid 流程图。应用前会检查排版。应用后可用“撤回替换”恢复原稿。</p>
+<div class="row"><select id="component" aria-label="版式组件"></select><button id="insertDemo">追加语法示例</button><button id="validateSource">仅检查</button><button id="exportGuide">导出组件手册</button></div><p id="componentHint"></p>
+<textarea id="sourceText" aria-label="页面 JSON 或 Mermaid 代码" spellcheck="false"></textarea>
+<p id="sourceError" role="alert"></p><nav><span>支持 LR、RL、TD、TB、BT 方向</span><strong></strong><button id="sourceSave">保存页面 JSON</button><button class="primary" id="sourceApply">应用到工作台</button></nav></dialog>
+<dialog id="regionView"><nav><h2>本页信息密度</h2><strong></strong><button id="regionClose">关闭</button></nav>
+<p>按每行文字的估算宽度和行高、表格与图像的实际外框计算占用率。底色、分隔线和箭头不计入。低于 35% 或连续纵向空白超过两行时提示复核。相似句按词组、数值和方向词筛查，图片按外沿留白估算。请核对提示后再改稿。</p>
+<div id="zones"></div></dialog><dialog id="planner"><nav><h2>材料策划</h2><strong></strong><button id="planClose">关闭</button></nav>
+<div class="columns"><article><strong>01　材料与证据</strong>
+<p class="muted">联合策划会用当前选表和勾选图重新生成方案。未勾选时按图题匹配。离线策划仅生成文字。</p>
+<div class="row"><button id="readPdf">选择 PDF</button><button id="demoText">载入模拟材料</button></div>
+<textarea id="material" placeholder="粘贴原始段落。可用【第 1 页】等单独一行标明来源。"></textarea>
+<div class="row">文字页上限<select id="limit"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select><button id="jointRun" class="primary">联合策划</button><button id="localRun">离线策划</button></div>
+<p id="planNotes" role="alert"></p>
+<div id="assetsBox" hidden><strong>数据与原图</strong> <button id="assetIndex">导出素材索引</button><button id="gradePage" hidden>加入异常分数对照页</button><div class="row"><select id="matTable"></select></div><div id="tableInfo" class="muted"></div>
+<div id="thumbs" class="row"></div><input id="chartLegend" type="text" placeholder="图例说明（可选）"><input id="chartConclusion" type="text" placeholder="根据原图填写共同结论"><div class="row"><button id="addEvidence">将数据页加入方案</button></div></div>
+</article><article><strong>02　逐页核对</strong><p id="reviewHint" class="muted">点击策划后，逐页检查结论、原文编号和版式。可重排或删页，也可以只制作数据页。</p><div id="sheets"></div><div id="feedback" role="status"></div></article></div>
+<nav class="sticky"><button id="planSave">保存核对记录</button><strong></strong><button id="verifyPlan">检查并调整</button><button id="applyPlan" class="primary">应用到工作台</button></nav></dialog>
+<dialog id="modal"><nav><strong>PDF 文字与配图</strong><button id="close">关闭</button></nav><p id="info"></p><nav>第 <input type="number" id="first" min="1" value="1"> 至 <input type="number" id="last" min="1" value="1"> 页 <button id="extract">提取选页</button></nav><nav style="margin:10px 0"><button id="inspectPage">查看起始页并框选</button><button hidden id="takeCrop">插入选区到当前页</button></nav><div style="position:relative"><canvas id="pdfPage" style="width:100%;touch-action:none;cursor:crosshair;vertical-align:top" hidden></canvas><div hidden id="cropFrame" style="position:absolute;border:2px solid #008377;background:#00a99a22;pointer-events:none"></div></div><textarea id="raw" placeholder="选择 PDF 文件页码，提取后可在此修改内容"></textarea><p id="error"></p><nav><button id="usePlan" class="primary">策划选页</button><button id="copy">保存摘录</button><button id="use">生成离线摘录页</button></nav></dialog>
+<script>
+function setupReading(){
+ const el=document.getElementById('editor'),btn=document.getElementById('contrast')
+ let px=17,dark=false
+ try{px=Math.min(28,Math.max(14,parseInt(localStorage.getItem('denseFont'))||17));dark=localStorage.getItem('denseDark')==='yes'}catch{}
+ function paint(){
+  el.style.fontSize=px+'px'
+  el.dataset.dark=dark?'yes':'no'
+  document.getElementById('fontValue').textContent=px+' px'
+  document.getElementById('smaller').disabled=px<=14
+  document.getElementById('larger').disabled=px>=28
+  btn.textContent=dark?'浅色底':'深色底'
+  btn.setAttribute('aria-pressed',String(dark))
+  try{localStorage.setItem('denseFont',String(px));localStorage.setItem('denseDark',el.dataset.dark)}catch{}
+ }
+ document.getElementById('smaller').onclick=()=>{px=Math.max(14,px-1);paint()}
+ document.getElementById('larger').onclick=()=>{px=Math.min(28,px+1);paint()}
+ btn.onclick=()=>{dark=!dark;paint()}
+ paint()
+}
+setupReading()
+</script><script type="module" src="app.js"></script></html>
