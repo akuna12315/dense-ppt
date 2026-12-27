@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),JSZip=require('jszip')
 const root=path.resolve(__dirname,'..')
 const version=require('../package.json').version
 const files=`
-LICENSE NOTICE README.md AGENT-GUIDE.md SKILL.md SYNC.md
+LICENSE NOTICE AGENTS.md docs/HANDOFF.md README.md AGENT-GUIDE.md SKILL.md SYNC.md
 package.json package-lock.json start.cmd agent.ts editor.ts engine.ts extract.ts
 project.ts review.ts select.ts server.ts cli.ts workspace.cjs verify.cjs bundle.cjs test.ts
 tools/pdf.cjs tools/package.cjs

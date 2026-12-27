@@ -1,5 +1,7 @@
 # Dense-PPT
 
+**新会话从这里开始**　[开发交接与 Qwen 使用指南](docs/HANDOFF.md)包含职责分工、可复制任务、输入样例、项目同步和代码导航。
+
 用 Markdown、页面 JSON 和 Mermaid 流程图制作可编辑的中文技术汇报。Agent 提炼观点和选择版式，HTML 工作台支持手动微调。两端共用一份有版本记录的项目稿。
 
 **v1.0.0-rc.1** 已加入本地 PDF 全文索引、指定页原图提取和独立 Skill 打包。见[安装步骤](docs/INSTALL.md)、[整稿审查](docs/REVIEW.md)与[宿主验收](docs/LOCAL-TEST.md)。当前发布候选已验证通用命令行，第三方宿主兼容性需单独验收。
