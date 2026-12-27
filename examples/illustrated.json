@@ -1,0 +1,8 @@
+{
+  "minutes": 1, "pages": 1, "audience": "expert", "goal": "defense",
+  "topics": [
+    {"name":"容量衰减趋势","role":"result","points":[
+      {"claim":"模型跟踪了长期趋势，但低估了局部峰值","evidence":"车辆 1 的容量损失从第 12 个月的约 **2.5 Ah** 增至第 24 个月的约 **4.5 Ah**。绿色预测曲线与蓝色样本曲线基本重合。","figure":"#car1"},
+      {"claim":"第 22 个月附近，两条曲线重新接近。","evidence":"车辆 3 在第 18 个月附近的容量损失约为 **5 Ah**，模型预测约为 **4 Ah**，低估约 **1 Ah**。","figure":"#car3"}]}
+  ]
+}

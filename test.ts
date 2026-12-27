@@ -904,3 +904,74 @@ test('不同页数下材料完整归类，必讲不会进入备用',()=>{
   }
  }
 })
+
+import {matchSourceFigure,sourceCrop,sourcePack,illustrateDraft} from './web/planner.js'
+import {PNG} from 'pngjs'
+const picturePlan=()=>planBudget(JSON.parse(readFixture('examples/illustrated.json')))
+const demoPics=()=>[...md.matchAll(/^\[(car\d+)\]: (data:image\/png;base64,\S+)/gm)].map(m=>({page:3,id:m[1],caption:'车辆 '+m[1].slice(3),data:m[2]}))
+test('明确图号不误配近似编号，重号时按来源页消歧',()=>{
+ const figures=[{id:'x',page:2,caption:'图 2 误差'},{id:'y',page:7,caption:'Fig. 2 误差'},{id:'z',page:3,caption:'图 20 误差'}]
+ assert.match(matchSourceFigure('图 2','',figures).reason,/多张/)
+ assert.equal(matchSourceFigure('第 7 页 图 2','',figures).f.id,'y')
+ assert.equal(matchSourceFigure('图 2','',figures.slice(2)).f,undefined)
+ assert.equal(matchSourceFigure('图 2','#x',[{...figures[0],caption:'第 2 页 · 图 2'}]).f,undefined)
+ assert.equal(matchSourceFigure('#x','见图 20',figures).f,undefined)
+})
+test('同号图的对象、温度和指标冲突需要核图',()=>{
+ const figures=[{id:'src',page:1,caption:'图 8 车辆 12 在 25℃ 下 SOC 的 RMSE'}]
+ for(const body of ['车辆 1','-25°C','SOE','MAE'])assert.match(matchSourceFigure('图8',body,figures).reason,/不一致/)
+ assert.equal(matchSourceFigure('图8','车辆 12，25°C，SOC 的 RMSE',figures).f.id,'src')
+})
+test('裁边保留近白色刻度和保护边距，空白图不插入',()=>{
+ const rgba=new Uint8Array(100*100*4).fill(255)
+ assert.throws(()=>sourceCrop(rgba,100,100),/空白/)
+ rgba[4*(100*10+10)]=254
+ rgba[4*(100*80+80)]=0
+ assert.deepEqual(sourceCrop(rgba,100,100),{x:5,y:5,width:81,height:81})
+ rgba[0]=rgba[rgba.length-2]=0
+ assert.equal(sourceCrop(rgba,100,100),null)
+})
+test('原图包拒绝重复编号和不含 PNG 的索引',()=>{
+ const [f]=demoPics()
+ assert.throws(()=>sourcePack([f,f]),/重复/)
+ assert.throws(()=>sourcePack([{...f,data:undefined}]),/PNG/)
+ assert.throws(()=>sourcePack([{...f,caption:'图\n---'}]),/图题/)
+})
+test('排版失败、重复引用均保留文字和可追溯原因',async()=>{
+ const p=picturePlan(),draft=budgetDraft(p),before=draft[0].md
+ const fail=await illustrateDraft(p,draft,demoPics(),data=>({data}),()=>false)
+ assert.equal(fail.assets.size,0)
+ assert.equal(draft[0].md,before)
+ assert.match(fail.report[0].reason,/未完整/)
+ p.outline[0].support[0].figure='#car1'
+ p.outline[0].support[0].evidence='车辆 1'
+ const once=await illustrateDraft(p,draft,demoPics(),data=>({data}),()=>true)
+ assert.equal(once.assets.size,1)
+ assert.match(once.report[1].reason,/已使用/)
+})
+test('Agent 从原图包裁边，双栏配图随文稿写入 PPTX，源包不变',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pics-'))
+ try{
+  const plan=projectStore(dir).savePlan(0,picturePlan().spec)
+  const figures=demoPics(),pic=PNG.sync.read(Buffer.from(figures[0].data.split(',')[1],'base64'))
+  const padded=new PNG({width:pic.width+300,height:pic.height+300})
+  padded.data.fill(255);PNG.bitblt(pic,padded,0,0,pic.width,pic.height,150,150)
+  figures[0].data='data:image/png;base64,'+PNG.sync.write(padded).toString('base64')
+  const pack=JSON.stringify({figures})
+  fs.writeFileSync(path.join(dir,'pack.json'),pack)
+  const r=spawnSync(process.execPath,[path.resolve('agent.ts'),'plan-draft','--project',dir,'--plan',String(plan.planRevision),'--assets','pack.json','--out','draft.md'],{cwd:dir,encoding:'utf8'})
+  assert.equal(r.status,0,r.stdout)
+  const result=JSON.parse(r.stdout)
+  assert.ok(result.media[0].crop.x>0)
+  assert.ok(result.media.every(m=>m.inserted))
+  assert.equal(fs.readFileSync(path.join(dir,'pack.json'),'utf8'),pack)
+  const draft=fs.readFileSync(path.join(dir,'draft.md'),'utf8')
+  assert.match(draft,/<!-- paired -->/)
+  const deck=layout(draft)
+  assert.equal(deck.length,1)
+  assert.equal(deck[0].items.filter(x=>x.kind==='image').length,2)
+  assert.ok(deck[0].items.filter(x=>x.kind==='image').every(x=>x.h>207))
+  const zip=await JSZip.loadAsync(await render(deck))
+  assert.equal((await zip.file('ppt/slides/slide1.xml').async('string')).match(/<p:pic>/g).length,2)
+ }finally{fs.rmSync(dir,{recursive:true,force:true})}
+})

@@ -554,3 +554,111 @@ export function assetManifest(source,tables,plots,proposals=[]){
   tables:tables.map((t,i)=>({id:'table-'+(i+1),title:t.title,pages:[t.from,t.to],units:units([t.title,...t.rows[0]].join(' ')),rows:t.rows,status:'待核对原表'})),
   figures:plots.map(f=>({id:f.id,page:f.page,caption:f.caption,units:units(f.caption),selected:!!f.selected,slides:used(md=>md.includes(']('+f.id+')')),status:/^第\s*\d+\s*页\s*·/.test(f.caption)?'缺图题':'待核对原图'}))}
 }
+
+// Budgeted drafts use source-specific references. Never infer pixel contents
+// from a caption, or substitute another figure for a missing figure number.
+export function matchSourceFigure(hint,body,figures){
+ const norm=s=>s.toLowerCase().replace(/\s+/g,'')
+ const numbers=s=>[...new Set([...norm(s).matchAll(/(?:图|fig(?:ure)?\.?)(\d+(?:[-.]\d+)*)/g)].map(m=>m[1]))]
+ const ids=[...new Set([...hint.matchAll(/#([\w-]+)/g)].map(m=>m[1]))]
+ const pages=[...new Set([...hint.matchAll(/(?:第\s*(\d+)\s*页|\bP\.?\s*(\d+)\b)/gi)].map(m=>Number(m[1]||m[2])))]
+ const refs=numbers(hint)
+ if(ids.length>1||pages.length>1||refs.length>1)return {reason:'每项请只指定一张图'}
+ let pool=figures.filter(f=>!pages.length||pages.includes(f.page))
+ if(ids.length)pool=pool.filter(f=>f.id===ids[0])
+ if(refs.length)pool=pool.filter(f=>!/^第\s*\d+\s*页\s*·/.test(f.caption)&&numbers(f.caption).includes(refs[0]))
+ if(!ids.length&&!refs.length){
+  const exact=pool.filter(f=>norm(f.caption)===norm(hint))
+  if(exact.length)pool=exact
+  else{
+   const ranked=rankPictures(pool,hint+' '+body,pages).filter(m=>pages.includes(m.f.page))
+   pool=ranked.map(m=>m.f)
+  }
+ }
+ if(!pool.length)return {reason:'未找到对应原图，请核对页码、图号或素材编号'}
+ if(pool.length>1)return {reason:'多张原图符合，请补充页码或 #编号'}
+ const f=pool[0],caption=norm(f.caption)
+ if(!caption||/^第\d+页·图/.test(caption))return {reason:'请先核对并填写原图图题'}
+ const tokens=s=>norm(s).match(/(?:车辆|样本|工况|试件|设备|通道)\d+|[a-z]{1,6}\d{2,}|-?\d+(?:\.\d+)?(?:℃|°c)|(?<![a-z])(?:soc|soe|soh|rmse|mae)(?![a-z])/g)?.map(x=>x.replace('°c','℃'))||[]
+ const family=t=>t.endsWith('℃')?'温度':/^(soc|soe|soh)$/.test(t)?'状态':/^(mae|rmse)$/.test(t)?'误差':t.replace(/\d+$/,'')
+ const tags=tokens(caption)
+ if(numbers(body).length&&numbers(f.caption).length&&!numbers(body).some(n=>numbers(f.caption).includes(n)))return {reason:'正文图号与图题不一致，请核图'}
+ for(const context of [tokens(body),tokens(hint)]){
+  for(const key of new Set(tags.map(family))){
+   const expected=context.filter(t=>family(t)===key)
+   if(expected.length&&!tags.some(t=>expected.includes(t)))return {reason:'图题与文字的'+key+'不一致，请核图'}
+  }
+ }
+ return {f,reason:ids.length?'素材编号匹配':refs.length?'图号匹配':'图题匹配'}
+}
+
+// Only remove fully white or transparent margins. Keep even pale ticks.
+export function sourceCrop(rgba,w,h){
+ let left=w,top=h,right=-1,bottom=-1
+ for(let y=0,k=0;y<h;y++)for(let x=0;x<w;x++,k+=4){
+  if(!rgba[k+3]||rgba[k]===255&&rgba[k+1]===255&&rgba[k+2]===255)continue
+  left=Math.min(left,x);top=Math.min(top,y);right=Math.max(right,x);bottom=Math.max(bottom,y)
+ }
+ if(right<0)throw Error('图片为空白')
+ const pad=Math.max(5,Math.ceil(Math.min(w,h)*.02))
+ const x=Math.max(0,left-pad),y=Math.max(0,top-pad)
+ const width=Math.min(w,right+1+pad)-x,height=Math.min(h,bottom+1+pad)-y
+ if(width*height>=w*h*.85)return null
+ return {x,y,width,height}
+}
+
+export function sourcePack(figures){
+ if(!Array.isArray(figures)||figures.length>200)throw Error('原图包需要 figures 数组，最多 200 张')
+ const ids=new Set()
+ for(const f of figures){
+  if(typeof f?.id!=='string'||!/^[-\w]{1,80}$/.test(f.id)||ids.has(f.id))throw Error('原图编号无效或重复')
+  ids.add(f.id)
+  if(!Number.isSafeInteger(f.page)||f.page<1||typeof f.caption!=='string'||f.caption.length>250||/[\r\n]/.test(f.caption))throw Error('原图页码或图题无效')
+  if(typeof f.data!=='string'||f.data.length>12000000||!/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(f.data))throw Error('需要含 PNG 数据的原图包，请勿使用纯索引')
+ }
+ return {figures:figures.map(({id,page,caption,data})=>({id,page,caption,data}))}
+}
+
+export async function illustrateDraft(plan,draft,figures,prepare,check,prefix='fig_'){
+ const used=new Set(),report=[],assets=new Map()
+ for(const [i,o] of plan.outline.entries()){
+  const item=draft[i],parts=[]
+  for(const p of [o,...o.support]){
+   const hint=p.figure||([p.claim,p.evidence].join(' ').match(/(?:图|Fig(?:ure)?\.?)\s*\d+(?:[-.]\d+)*/gi)||[]).join(' ')
+   if(!hint)continue
+   const record={page:o.page,hint,inserted:false}
+   report.push(record)
+   const {f,reason}=matchSourceFigure(hint,p.claim+' '+p.evidence,figures)
+   record.reason=reason
+   if(!f)continue
+   Object.assign(record,{sourceId:f.id,sourcePage:f.page,caption:f.caption})
+   if(used.has(f.id)){record.reason='原图已使用，请确认是否需要重复';continue}
+   if(parts.length>=2){record.reason='本页已有两图';continue}
+   try{
+    const {data,crop}=await prepare(f.data)
+    const id=prefix+o.page+'_'+f.id
+    const line='!['+f.caption.replace(/[\[\]]/g,'').trim()+']('+id+')'
+    const md=item.md+'\n'+line
+    const ref='['+id+']: '+data
+    if(!await check([md,...parts,ref].join('\n'),parts.length+1))throw Error('未完整排入本页')
+    item.md=md;parts.push(ref);assets.set(id,data);used.add(f.id)
+    Object.assign(record,{inserted:true,id,crop})
+   }catch(e){record.reason='保留原文，未插图 · '+e.message}
+  }
+  item.media=report.filter(r=>r.page===o.page)
+  if(parts.length===2&&o.support.length===1){
+   const intro=item.md.split('\n').slice(0,2)
+   const pair=['<!-- paired -->',...intro]
+   for(const [index,r] of item.media.entries()){
+    const p=index?o.support[0]:o
+    const title=r.caption.replace(/[\[\]]/g,'').trim()
+    pair.push('## '+title,'!['+title+']('+r.id+')','- '+p.evidence)
+    if(index)pair.push('- '+p.claim)
+   }
+   try{
+    if(await check([...pair,...parts].join('\n'),2))item.md=pair.join('\n')
+   }catch{ /* Keep the already verified two-image layout. */ }
+  }
+ }
+ return {report,assets}
+}

@@ -1,4 +1,4 @@
-import {componentHelp,components,componentManual,componentSample,documentText,pageDocument,palettes,themeData,emphasisInk,colorPanels,splitTheme} from './protocol.js';import {scoreContrast,methodContrast,figureTitle,rankPictures,structureReview,decideLayout,assetManifest,chooseVariant,layoutOptions,inkBounds,additions,addSentence,evidenceContext,imageBoxes,scanPages,sources,localPlan,validatePlan,asMarkdown,fitPage,evidencePage} from './planner.js';import {extractTopics,budgetRoles,budgetGoals,budgetAudiences,planBudget,budgetDraft} from './budget.js'
+import {componentHelp,components,componentManual,componentSample,documentText,pageDocument,palettes,themeData,emphasisInk,colorPanels,splitTheme} from './protocol.js';import {sourcePack,sourceCrop,illustrateDraft,scoreContrast,methodContrast,figureTitle,rankPictures,structureReview,decideLayout,assetManifest,chooseVariant,layoutOptions,inkBounds,additions,addSentence,evidenceContext,imageBoxes,scanPages,sources,localPlan,validatePlan,asMarkdown,fitPage,evidencePage} from './planner.js';import {extractTopics,budgetRoles,budgetGoals,budgetAudiences,planBudget,budgetDraft} from './budget.js'
 const $=id=>document.getElementById(id),edit=$('editor')
 let pages=[],pos=0,seq=0,previous,doc,filename,timer
 const get=async url=>(await fetch(url)).text()
@@ -544,6 +544,24 @@ function displayProposals(){
   const details=node3('details');details.append(node3('summary','查看来源与证据（'+item.refs.length+'）'))
   for(const ref of item.refs)details.append(node3('p',ref))
   card.append(bar)
+  for(const r of item.media||[]){
+   const attached=r.inserted&&item.md.includes(']('+r.id+')')
+   const info=node3('div',r.hint+' · '+(attached?'原页 '+r.sourcePage+' · '+r.reason+(r.crop?' · 已裁白边':'')+' · 请核对刻度、单位和图例':r.inserted?'已移除':r.reason))
+   info.className='muted'
+   if(attached){
+    const thumb=node3('img');thumb.src=images.get(r.id);thumb.alt=r.caption
+    thumb.style.cssText='display:block;max-width:100%;max-height:170px;margin:6px 0'
+    info.append(thumb,action('移除此图',()=>{
+     if(plannerBusy)return
+     if(item.md.includes('<!-- paired -->')){
+      const old=item.md.split('\n').filter(line=>line.startsWith('![')&&!line.endsWith(']('+r.id+')'))
+      item.md=item.md.split('\n').filter(line=>!line.startsWith('![')&&line!=='<!-- paired -->').concat(old).join('\n')
+     }else item.md=item.md.split('\n').filter(line=>!(line.startsWith('![')&&line.endsWith(']('+r.id+')'))).join('\n')
+     displayProposals();verifyAll(false)
+    }))
+   }
+   card.append(info)
+  }
   if(item.choices?.length){
    const current=item.choices.find(v=>v.md===item.md)
    const reason=node3('div',current?current.name+' · '+current.note:'已手动修改，请核对版式')
@@ -603,8 +621,28 @@ function displayAssets(){
    f.selected=pick.checked
   }
   const name=node3('input');name.type='text';name.value=f.caption;name.oninput=()=>f.caption=name.value
-  card.append(thumb,pick,node3('span',' PDF 第 '+f.page+' 页'),name);$('thumbs').append(card)
+  card.append(thumb,pick,node3('span',' PDF 第 '+f.page+' 页 · #'+f.id),name);$('thumbs').append(card)
  }
+}
+async function prepareFigure(data){
+ const img=new Image();img.src=data;await img.decode()
+ const w=img.naturalWidth,h=img.naturalHeight
+ if(w*h>12000000)throw Error('原图超过 1200 万像素')
+ const c=document.createElement('canvas')
+ c.width=w;c.height=h
+ const ctx=c.getContext('2d');ctx.drawImage(img,0,0)
+ const crop=sourceCrop(ctx.getImageData(0,0,w,h).data,w,h)
+ if(!crop)return {data,crop}
+ c.width=crop.width;c.height=crop.height
+ ctx.drawImage(img,-crop.x,-crop.y)
+ return {data:c.toDataURL(),crop}
+}
+$('assetPack').onclick=()=>{
+ try{
+  const pack=JSON.stringify(sourcePack(candidatePlots))
+  if(new Blob([pack]).size>48000000)throw Error('原图包超过 48 MB，请缩小 PDF 提取范围')
+  save(pack,'figures.local.json')
+ }catch(e){planState(e.message)}
 }
 $('assetIndex').onclick=()=>save(JSON.stringify(assetManifest(assetSource,candidateTables,candidatePlots,proposals),null,2),'assets.json')
 function packDraft(md){
@@ -794,9 +832,9 @@ $('demoText').onclick=async()=>{
  const demo=JSON.parse(await get('/material'))
  assetSource='内置模拟材料';$('material').value=demo.text;graded=[];candidateTables=demo.tables
  const library=await get('/example')
- candidatePlots=[...library.matchAll(/^\[(car\d+)\]: (data:image\/png;base64,\S+)/gm)].map(m=>({id:m[1],data:m[2],page:3,caption:m[1]==='car1'?'车辆 1｜平稳衰减':'车辆 3｜阶段性回弹',selected:true}))
+ candidatePlots=[...library.matchAll(/^\[(car\d+)\]: (data:image\/png;base64,\S+)/gm)].map(m=>({id:m[1],data:m[2],page:3,caption:m[1]==='car1'?'车辆 1｜容量损失平稳增加':'车辆 3｜容量损失出现局部峰值',selected:true}))
  activeBudget=null;proposals=[];displayProposals();displayAssets()
- $('chartLegend').value='蓝点为实测值，红线为预测均值，红色阴影为 95% 置信区间'
+ $('chartLegend').value='蓝色 Sample 为模拟样本，绿色 Model 为预测曲线。'
  $('chartConclusion').value='模型能跟踪两辆车的**长期衰减趋势**。模型**低估了车辆 3 在第 18 个月附近的峰值**，但捕捉到了随后的回落。'
  planState('已载入模拟材料、示例表 和两张预选曲线。图例及曲线结论来自已核对示例。')
 }
@@ -1068,8 +1106,22 @@ $('bpRelease').onclick=()=>{activeBudget=null;displayProposals();planState('已�
  $('bpUse').onclick=async()=>{
   if(plannerBusy)return status('材料正在试排，请稍候')
   try{
-   const draft=budgetDraft(result)
+   const current=result,draft=budgetDraft(current)
+   const pool=candidatePlots
+   const pictures=$('bpPictures').checked
+   let embedded
+   if(pictures){
+    plannerBusy=true
+    try{
+     embedded=await illustrateDraft(current,draft,pool.map(f=>({...f})),prepareFigure,async(md,count)=>{
+      const deck=JSON.parse(await post('/preview',md))
+      return deck.length===1&&deck[0].items.filter(a=>a.kind==='image').length===count
+     },'auto'+Date.now()+'_')
+    }finally{plannerBusy=false}
+    if(current!==result||pool!==candidatePlots||!box.open||pictures!==$('bpPictures').checked)return status('方案已修改，请重新生成')
+   }
    if(proposals.length&&!confirm('替换材料策划中的草稿？工作台原稿会保留。'))return
+   for(const [id,data] of embedded?.assets||[])images.set(id,data)
    activeBudget=result;proposals=draft;displayProposals()
    box.close();showPlan();await verifyAll(false)
   }catch(e){status(e.message)}

@@ -1,6 +1,6 @@
 {
   "name": "dense-ppt",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "private": true,
   "type": "module",
   "engines": {
@@ -15,9 +15,10 @@
     "verify": "node verify.cjs"
   },
   "dependencies": {
-    "pptxgenjs": "4.0.1",
     "jszip": "3.10.1",
-    "pdfjs-dist": "5.6.205"
+    "pdfjs-dist": "5.6.205",
+    "pngjs": "7.0.0",
+    "pptxgenjs": "4.0.1"
   },
   "license": "Apache-2.0"
 }

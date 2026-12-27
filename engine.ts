@@ -273,7 +273,9 @@ function page(md:string,index:number,assets:Map<string,string>){
  if(paired){
   if(n!==2||note||legend||analysis.length||sections.some(s=>s.detail||s.formula)||!(figures.length===2&&pictureSlots.join()==='1,2'&&!halves.some(a=>a.length)||!figures.length&&halves.every(t=>t.length>=2)))throw Error('双栏证据页需要两个小节，每节一幅图或每节一张表')
   shape('栏间线',479.5,top,1,end-top,rule)
-  const mediaH=figures.length?207:Math.max(...halves.map(t=>t.length))*19.5
+  // Grow both plots together only when the larger captions still fit at 17 pt.
+  const textH=Math.max(...sections.map(s=>measure(s.body,444,17)))
+  const mediaH=figures.length?Math.max(207,Math.min(249,Math.floor(end-top-55-textH-6))):Math.max(...halves.map(t=>t.length))*19.5
   sections.forEach((s,i)=>{
    const x=28+460*i,w=444,c=i?'00726D':'204965',y=top+42
    panels.push({kind:'rect',id:'栏题底'+i,x,y:top,w,h:33,color:c})

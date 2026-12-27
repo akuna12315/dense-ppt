@@ -8,7 +8,7 @@ import path from 'node:path'
 import {layout,render} from './engine.ts'
 import {selectPages} from './select.ts'
 import {components,componentSample,documentText} from './web/protocol.js'
-import {structureReview} from './web/planner.js'
+import {illustrateDraft,sourcePack,sourceCrop,structureReview} from './web/planner.js'
 
 const [action,...args]=process.argv.slice(2)
 const input=args[0]?.startsWith('--')?undefined:args.shift()
@@ -18,7 +18,7 @@ function options(){
  const args=new Map<string,string>()
  for(let i=0;i<flags.length;i+=2){
   const k=flags[i],v=flags[i+1]
-  if(!['--out','--choices','--project','--base','--revision','--percent','--page','--plan'].includes(k)||!v||v.startsWith('--')||args.has(k))throw Error('参数错误 '+k)
+  if(!['--assets','--out','--choices','--project','--base','--revision','--percent','--page','--plan'].includes(k)||!v||v.startsWith('--')||args.has(k))throw Error('参数错误 '+k)
   args.set(k,v)
  }
  return args
@@ -26,18 +26,42 @@ function options(){
 async function main(){
  if(action==='components'){
   if(input&&!Object.hasOwn(components,input))throw Error('未知版式 '+input)
-  return reply({ok:true,version:'0.8.1',components:Object.entries(components).filter(([k])=>!input||input===k).map(([layout,[name,min,max,usage]])=>({layout,name,min,max:max||null,usage,...(input?{example:{version:'0.7.3',theme:'blue',pages:[componentSample(layout)]}}:{})}))})
+  return reply({ok:true,version:'0.8.2',components:Object.entries(components).filter(([k])=>!input||input===k).map(([layout,[name,min,max,usage]])=>({layout,name,min,max:max||null,usage,...(input?{example:{version:'0.7.3',theme:'blue',pages:[componentSample(layout)]}}:{})}))})
  }
  const opts=options(),output=opts.get('--out')
  const store=opts.has('--project')?projectStore(opts.get('--project')!):null
+ if(opts.has('--assets')&&action!=='plan-draft')throw Error('--assets 仅用于 plan-draft')
  if(action==='plan-draft'){
-  if(!store||input||!output||!output.endsWith('.md')||[...opts.keys()].some(k=>!['--project','--out','--plan'].includes(k)))throw Error('需要 --plan N --out 新文件.md 和共享项目')
+  if(!store||input||!output||!output.endsWith('.md')||[...opts.keys()].some(k=>!['--project','--out','--plan','--assets'].includes(k)))throw Error('需要 --plan N --out 新文件.md 和共享项目')
   const plan=store.plan()
   if(!plan.planRevision||Number(opts.get('--plan'))!==plan.planRevision)throw Error('请先读取当前方案 P'+plan.planRevision)
-  const md=budgetDraft(plan).map(p=>p.md).join('\n---\n')+'\n'
+  const draft=budgetDraft(plan)
+  const file=opts.get('--assets')
+  let media=[],refs=''
+  if(file){
+   if(fs.statSync(file).size>48000000)throw Error('原图包超过 48 MB，请分批选择')
+   const {figures}=sourcePack(JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,'')).figures)
+   const {PNG}=await import('pngjs')
+   const result=await illustrateDraft(plan,draft,figures,data=>{
+    const bytes=Buffer.from(data.split(',')[1],'base64')
+    if(bytes.length<33||bytes.toString('ascii',12,16)!=='IHDR'||bytes.readUInt32BE(16)*bytes.readUInt32BE(20)>12000000)throw Error('PNG 无效或超过 1200 万像素')
+    const png=PNG.sync.read(bytes)
+    const crop=sourceCrop(png.data,png.width,png.height)
+    if(!crop)return {data,crop}
+    const out=new PNG({width:crop.width,height:crop.height})
+    PNG.bitblt(png,out,crop.x,crop.y,crop.width,crop.height,0,0)
+    return {data:'data:image/png;base64,'+PNG.sync.write(out).toString('base64'),crop}
+   },(md,count)=>{
+    const deck=layout(md)
+    return deck.length===1&&deck[0].items.filter(a=>a.kind==='image').length===count
+   })
+   media=result.report
+   refs=[...result.assets].map(([id,data])=>'['+id+']: '+data+'\n').join('')
+  }
+  const md=draft.map(p=>p.md).join('\n---\n')+'\n'+refs
   if(layout(md).length!==plan.pages)throw Error('草稿页数与方案不一致')
   fs.writeFileSync(output,md,{flag:'wx'})
-  return reply({ok:true,planRevision:plan.planRevision,pages:plan.pages,warnings:plan.warnings,file:path.resolve(output)})
+  return reply({ok:true,planRevision:plan.planRevision,pages:plan.pages,media,warnings:[...plan.warnings,...media.filter(r=>!r.inserted).map(r=>'第 '+r.page+' 页 · '+r.reason)],file:path.resolve(output)})
  }
  if(['plan','plan-save','plan-show'].includes(action)){
   const allowed={'plan':['--out'],'plan-save':['--base'],'plan-show':['--revision']}[action]
