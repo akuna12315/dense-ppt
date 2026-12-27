@@ -8,7 +8,9 @@ import {once} from 'node:events'
 import {spawn,spawnSync} from 'node:child_process'
 import JSZip from 'jszip'
 import {layout,render} from './engine.ts'
-const md=fs.readFileSync('examples/battery.md','utf8')
+// String-based fixture edits expect LF. Raw Windows input is covered separately below.
+const readFixture=(file:string)=>fs.readFileSync(file,'utf8').replace(/\r\n?/g,'\n')
+const md=readFixture('examples/battery.md')
 test('native shapes and values',async()=>{
  const zip=await JSZip.loadAsync(await render(layout(md)))
  const one=await zip.file('ppt/slides/slide1.xml').async('string')
@@ -346,7 +348,7 @@ test('导出同步图表和文字颜色，保留原始示例插图',async()=>{
  assert.ok(Buffer.from(im.data.split(',')[1],'base64').equals(await z.file('ppt/media/image-1-1.png')!.async('nodebuffer')))
 })
 
-const sample6=fs.readFileSync('examples/design.md','utf8')
+const sample6=readFixture('examples/design.md')
 test('四项校核互相独立，系统分层和阶段计划按各自结构排版',()=>{
  const pages=layout(sample6)
  assert.deepEqual(pages.map(p=>p.arrangement),['grid','layers','timeline'])
@@ -378,6 +380,16 @@ test('固定版式拒绝无效内容，不丢弃素材',()=>{
 
 import {decideLayout,assetManifest,chooseRequest} from './web/planner.js'
 const slides7=splitTheme(sample6).body.split('\n---\n')
+test('原始 CRLF 文稿直接试排，保留三页首选版式和四页图文内容',async()=>{
+ const windows=(file:string)=>fs.readFileSync(file,'utf8').replace(/\r?\n/g,'\r\n')
+ const design=windows('examples/design.md'),battery=windows('examples/battery.md')
+ for(const raw of [design,battery])assert.ok(raw.includes('\r\n---\r\n'))
+ const {report}=await selectPages(design)
+ assert.deepEqual(report.map(p=>p.candidates[0].name),['四宫格','分层架构','时间轴'])
+ const pages=layout(battery)
+ assert.equal(pages.length,4)
+ assert.deepEqual(pages,layout(md))
+})
 test('白底覆盖全部配色，湖蓝主调包含分区辅助色',async()=>{
  for(const theme of Object.keys(palettes)){
   const z=await JSZip.loadAsync(await render(layout('<!-- theme:'+theme+' -->\n'+slides7[0])))
@@ -387,6 +399,7 @@ test('白底覆盖全部配色，湖蓝主调包含分区辅助色',async()=>{
  }
 })
 test('试排候选由本地排版确定，模型仅能选已有结果，失败回退',async()=>{
+ assert.equal(slides7.length,3)
  for(const [i,md] of slides7.entries()){
   const local=await decideLayout(md,[],layout)
   assert.equal(local.pick.name,['四宫格','分层架构','时间轴'][i])
@@ -480,7 +493,9 @@ test('不齐的分点保留原文，超长公式可回退到宽行',()=>{
  const p=layout(definitions.replace('- 电流测量','- 核对初始值。\n- 电流测量'))[0]
  assert.equal(p.alignedRows,0)
  assert.ok(p.items.some(a=>a.text?.includes('核对初始值')))
- const wide=layout(definitions.replace('当前可用容量\n-', '当前可用容量（考虑当前温度及对应工作状态下的可用容量）\n-'))[0]
+ const wideInput=definitions.replace('当前可用容量\n-', '当前可用容量（考虑当前温度及对应工作状态下的可用容量）\n-')
+ assert.match(wideInput,/对应工作状态/)
+ const wide=layout(wideInput)[0]
  assert.ok(wide.items.some(a=>a.text?.replaceAll('\n','').includes('对应工作状态')))
 })
 test('结构检查识别单字尾行，普通分栏不获得标题栏加分',()=>{

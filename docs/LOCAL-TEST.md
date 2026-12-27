@@ -20,7 +20,29 @@ npm.cmd run bundle
 node workspace.cjs status
 ```
 
-通过条件为 Node.js 至少 24.12、各命令退出码 0、62 项测试全部通过、隔离自检后正式项目 revision 仍为 0。用 Edge 或 Chrome 打开 dist 下的 HTML，确认文字可读、四页切换与导出可用。禁止把无法打开的页面算作通过。
+通过条件为 Node.js 至少 24.12、各命令退出码 0、原有 62 项和新增的 1 项原始 CRLF 测试全部通过，无跳过、隔离自检后正式项目 revision 仍为 0。用 Edge 或 Chrome 打开 dist 下的 HTML，确认文字可读、四页切换与导出可用。禁止把无法打开的页面算作通过。
+
+### T01 补测　Windows 换行
+
+从同一提交新建两份独立副本。Git 参数只用于新副本，不修改全局设置。
+
+```powershell
+git clone -c core.autocrlf=true https://github.com/akuna12315/dense-ppt.git qa-crlf
+git clone -c core.autocrlf=false https://github.com/akuna12315/dense-ppt.git qa-lf
+foreach ($dir in 'qa-crlf','qa-lf') {
+    Push-Location $dir
+    try {
+        git rev-parse HEAD
+        git ls-files --eol examples/design.md examples/battery.md test.ts
+        npm.cmd ci
+        if ($LASTEXITCODE -ne 0) { throw "安装失败 $dir" }
+        npm.cmd test
+        Write-Output "$dir exit=$LASTEXITCODE"
+    } finally { Pop-Location }
+}
+```
+
+两份 HEAD 必须相同。工作树分别为 w/crlf、w/lf，不能只看配置项。两次均须 63/63、跳过 0、退出码 0。选版依次为四宫格、分层架构、时间轴。超长公式须在排版前后均包含“对应工作状态”。原始 CRLF 测试直连生产接口，覆盖分隔符、候选与图文内容。
 
 ## T02　人工与 Agent 在同一项目工作
 
@@ -62,7 +84,16 @@ node agent.ts review --project out/battery --base 1 --out review-battery
 
 ## T06　可选的宿主看图验证
 
-分别使用两张公开模拟页截图，在宿主中只提供图片，不提供源文件和答案。请模型指出图表位置、曲线颜色、横纵轴单位及有无流程箭头。第二页应能找到右侧两图、月份与安时、蓝色样本和绿色预测。第三页应识别三个并列指标和无流程箭头。对照截图逐项记录，不把服务返回 200 当成识别正确。宿主、模型接口与渲染器的结果分开报告。未经授权不切换到外部服务。
+使用 T04 的模拟电池第 2 页和第 3 页原始 PNG，分别开启独立请求，保持模型配置和提示词完全相同。仅附一张图片，禁用文件工具，不给源码、文件名提示或下方答案。两次均使用以下提示词。
+
+> 请描述页面布局和主要分区。若有曲线，请逐一说明位置、图例名称、颜色、坐标轴含义及单位。若有并列指标，请读出名称。说明页面有没有流程箭头。看不清的地方写无法判断。
+
+| 输入 | 评分依据 |
+|---|---|
+| 第 2 页 | 右下双图，蓝色 Sample、绿色 Model，横轴月份，纵轴 Ah，无流程箭头 |
+| 第 3 页 | SOC、SOE、SOH 三栏，无曲线、坐标轴或流程箭头 |
+
+两次均有有效模型回答后再逐项判分，全部符合才算通过。接口拒绝图片、缺少视觉编码器或只得到单张有效结果时标记 BLOCKED，记录错误摘要，不评价识图能力。先核对部署模型和视觉组件是否匹配，不混用其他型号权重。人审不能替代盲测。直接接口和宿主传图分别给结论。
 
 ## 回传格式
 
