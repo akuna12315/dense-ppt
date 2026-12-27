@@ -1,0 +1,14 @@
+{
+  "minutes": 3, "pages": 2, "audience": "expert", "goal": "defense",
+  "topics": [
+    {"name":"误差口径","role":"background","priority":1,"points":[
+      {"id":"window","claim":"两组使用同一验证窗口","evidence":"模拟算例取后 70% 的记录，同时评估基准模型和混合模型。"},
+      {"keep":"backup","claim":"采样配置留作答疑","evidence":"演示数据按月汇总。"}]},
+    {"name":"预测误差","role":"result","priority":5,"points":[
+      {"claim":"首月误差接近","evidence":"两组的首月绝对误差均为 0.5%。"},
+      {"claim":"第二个月的误差拉开差距","evidence":"两组绝对误差分别为 0.9% 和 0.6%。"},
+      {"claim":"第三个月误差回落","evidence":"基准模型的绝对误差降至 0.7%。"},
+      {"id":"mae","keep":"must","needs":["window"],"claim":"平均绝对误差相对下降四分之一","evidence":"模拟验证集的平均绝对误差从 0.80% 降至 0.60%。","figure":"模拟材料图 2 · 逐月误差曲线"},
+      {"join":true,"needs":["mae"],"claim":"两组相差 0.20 个百分点","evidence":"按同一窗口计算两项平均绝对误差的差值。"}]}
+  ]
+}

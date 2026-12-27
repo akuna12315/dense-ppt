@@ -898,6 +898,9 @@ $('bpRelease').onclick=()=>{activeBudget=null;displayProposals();planState('已�
     const item=node3('article')
     item.append(node3('small',String(o.page).padStart(2,'0')+'　'+o.chapter+'　·　'+o.seconds+' 秒'),node3('h4',o.claim),node3('p',o.evidence||'待补证据'))
     for(const p of o.support)item.append(node3('p','＋ '+p.claim+'　'+(p.evidence||'待补证据')))
+    for(const p of [o,...o.support]){
+     if(p.figure)item.append(node3('small','原图建议 · '+p.figure))
+    }
     if(o.reserve.length){
      const spare=node3('details')
      spare.append(node3('summary','备选观点 '+o.reserve.length+' 条 · 未放入草稿'))
@@ -906,8 +909,14 @@ $('bpRelease').onclick=()=>{activeBudget=null;displayProposals();planState('已�
     }
     list.append(item)
    }
+   if(result.backup.length){
+    const drawer=node3('details')
+    drawer.append(node3('summary','备用材料 · '+result.backup.length+' 项（不占正文页数）'))
+    for(const p of result.backup)drawer.append(node3('p',p.chapter+' · '+p.reason+'　'+p.claim+'　'+p.evidence+(p.figure?' · '+p.figure:'')))
+    list.prepend(drawer)
+   }
   }catch(e){result=null;$('bpWarnings').textContent=e.message}
-  for(const id of ['bpUse','bpSave','bpDownload'])$(id).disabled=!result
+  for(const id of ['bpUse','bpSave','bpDownload'])$(id).disabled=!result||(id==='bpUse'&&result.gaps.length>0)
  }
  function changed(){dirty=true;status('方案有修改');update()}
  function renderRows(expanded=-1){
@@ -923,9 +932,56 @@ $('bpRelease').onclick=()=>{activeBudget=null;displayProposals();planState('已�
    options(role,budgetRoles);role.value=t.role;name.value=t.name;priority.value=t.priority;lock.value=t.locked??''
    const describe=()=>{label.textContent=(i+1)+'　'+t.name;label.style.fontSize='inherit'}
    describe();heading.append(node3('span'),label)
-   const points=node3('textarea')
-   points.value=t.points.map(p=>p.claim+'｜'+p.evidence).join('\n')
-   points.setAttribute('aria-label',t.name+'的观点和证据')
+   const points=node3('div')
+   function editPoints(){
+    points.replaceChildren()
+    t.points.forEach((p,k)=>{
+     const box=node3('div'),bar=node3('div'),meta=node3('div')
+     box.className='bpPoint';bar.className='bpBar';meta.className='bpMeta'
+     const field=(type,title,value)=>{
+      const el=node3(type)
+      el.title=el.placeholder=title;el.setAttribute('aria-label',title)
+      el.value=value??''
+      return el
+     }
+     const keep=field('select','材料取舍')
+     options(keep,{auto:'自动',must:'必讲',backup:'备用'});keep.value=p.keep??'auto'
+     const join=field('select','合并方式')
+     options(join,{single:'独立观点',join:'并入上一项'});join.value=p.join?'join':'single'
+     const claim=field('input','判断',p.claim),evidence=field('textarea','证据',p.evidence)
+     const id=field('input','编号',p.id),needs=field('input','依赖编号，逗号分隔',p.needs?.join(','))
+     const figure=field('input','原图位置或图号',p.figure)
+     bar.append(node3('b',String(k+1)),keep,join,action('删除',()=>{
+      if(!p.join&&t.points[k+1]?.join)t.points[k+1].join=false
+      t.points.splice(k,1);editPoints();changed()
+     }))
+     meta.append(id,needs,figure);box.append(bar,claim,evidence,meta)
+     box.oninput=()=>{
+      p.claim=claim.value;p.evidence=evidence.value;p.keep=keep.value;p.join=join.value==='join'
+      p.id=id.value.trim()||undefined;p.figure=figure.value.trim()||undefined
+      p.needs=needs.value.split(/[,，\s]+/).filter(Boolean)
+     }
+     points.append(box)
+    })
+   }
+   if(row.open)editPoints()
+   row.ontoggle=()=>{if(row.open&&!points.childElementCount)editPoints()}
+   const paste=node3('textarea')
+   paste.placeholder='批量追加，每行填写 判断｜证据'
+   paste.setAttribute('aria-label','批量追加观点')
+   paste.hidden=true
+   const batch=action('批量追加',()=>{
+    if(paste.hidden){paste.hidden=false;paste.focus();batch.textContent='确认追加';return}
+    for(const line of paste.value.split(/\r?\n/).filter(s=>s.trim())){
+     const at=line.indexOf('｜')
+     t.points.push({claim:at<0?line:line.slice(0,at),evidence:at<0?'':line.slice(at+1)})
+    }
+    paste.value='';paste.hidden=true;batch.textContent='批量追加';editPoints();changed()
+   })
+   const add=action('添加观点',()=>{
+    t.points.push({claim:'',evidence:''});editPoints();changed()
+    points.lastChild.querySelector('input').focus()
+   })
    const actions=node3('nav')
    function move(offset){
     if(!offset){model.topics.splice(i,1)}
@@ -935,13 +991,9 @@ $('bpRelease').onclick=()=>{activeBudget=null;displayProposals();planState('已�
    actions.append(node3('p','重要性 '+t.priority+' / 5　·　'+(t.locked==null?'自动分配':'已锁定 '+t.locked+' 页')),action('上移',()=>move(-1)),action('下移',()=>move(1)),action('移除',()=>move(0)))
    row.oninput=()=>{
     t.name=name.value;t.role=role.value;t.priority=Number(priority.value);t.locked=lock.value===''?null:Number(lock.value)
-    t.points=points.value.split(/\r?\n/).filter(s=>s.trim()).map(s=>{
-     const at=s.indexOf('｜')
-     return {claim:at<0?s:s.slice(0,at),evidence:at<0?'':s.slice(at+1)}
-    })
     describe();actions.firstChild.textContent='重要性 '+t.priority+' / 5　·　'+(t.locked==null?'自动分配':'已锁定 '+t.locked+' 页');changed()
    }
-   row.append(heading,line,node3('p','每行一项，按讲述顺序填写「判断｜证据」。'),points,actions)
+   row.append(heading,line,node3('p','依赖编号须在前文定义。并入上一项的观点共同取舍。'),points,add,batch,paste,actions)
    root.append(row)
   })
  }

@@ -826,3 +826,81 @@ test('同一答辩素材随时间缩放，保留结论和两组验证，草稿�
   assert.equal(layout(budgetDraft(result).map(p=>p.md).join('\n---\n')).length,pages)
  }
 })
+
+const selectionSpec=()=>JSON.parse(readFixture('examples/selection.json'))
+test('末尾必讲项与合并项同页，保留证据和原图线索，备用材料不占正文',()=>{
+ const p=planBudget(selectionSpec()),draft=budgetDraft(p)
+ assert.deepEqual(p.chapters.map(c=>c.pages),[1,1])
+ assert.deepEqual(p.backup.map(b=>b.reason),['指定备用或同组备用','页内容量不足'])
+ assert.deepEqual(p.gaps,[])
+ assert.equal(p.figures[0].page,2)
+ assert.equal(p.outline[1].support.at(-2).id,'mae')
+ assert.ok(draft[1].refs.includes(p.figures[0].figure))
+ assert.match(draft[1].md,/0.20 个百分点/)
+ assert.doesNotMatch(draft[1].md,/第三个月|模拟材料图/)
+ assert.deepEqual(planBudget(p.spec),p)
+})
+test('前置依赖递归保护，必讲和手工锁定冲突时停止',()=>{
+ const s=selectionSpec()
+ s.topics.unshift({name:'抽样',role:'method',points:[{id:'base',claim:'同一批记录',evidence:'仅取同一批次'}]})
+ s.topics[1].points[0].needs=['base']
+ assert.throws(()=>planBudget(s),/超出总预算/)
+ s.pages=3
+ assert.equal(planBudget(s).outline[0].id,'base')
+ s.topics[0].locked=0
+ assert.throws(()=>planBudget(s),/至少需要/)
+ delete s.topics[0].locked
+ s.topics[0].points[0].keep='backup'
+ assert.throws(()=>planBudget(s),/被标为备用/)
+})
+test('依赖缺失可审查但不能生成草稿或按方案发布',()=>{
+ const s=selectionSpec(),dir=fs.mkdtempSync(path.join(os.tmpdir(),'gap-'))
+ s.topics[1].points[3].keep='auto'
+ s.topics[0].locked=0
+ try{
+  const store=projectStore(dir),p=store.savePlan(0,s)
+  assert.equal(p.gaps[0].id,'window')
+  assert.throws(()=>budgetDraft(p),/缺少前置依据/)
+  const md=path.join(dir,'draft.md')
+  fs.writeFileSync(md,budgetDraft(planBudget(selectionSpec())).map(o=>o.md).join('\n---\n'))
+  const r=spawnSync(process.execPath,['agent.ts','publish',md,'--base','0','--plan','1','--project',dir],{encoding:'utf8'})
+  assert.match(r.stdout,/缺少前置依据/)
+  assert.equal(store.status().revision,0)
+ }finally{fs.rmSync(dir,{recursive:true,force:true})}
+})
+test('拒绝重复、前向、自引用和非法编号',()=>{
+ for(const [id,needs] of [['window',[]],['first',['mae']],['first',['first']],['a b',[]]]){
+  const s=selectionSpec()
+  Object.assign(s.topics[0].points[1],{id,needs})
+  assert.throws(()=>planBudget(s),/编号|前置/)
+ }
+})
+test('合并组最多四项，不能跨章或被拆开凑页数',()=>{
+ const s=selectionSpec(),pts=s.topics[1].points
+ pts[0].join=true
+ assert.throws(()=>planBudget(s),/首项/)
+ pts[0].join=false
+ pts.slice(1).forEach(p=>p.join=true)
+ assert.throws(()=>planBudget(s),/四项/)
+ pts[2].join=false
+ s.pages=4
+ assert.throws(()=>planBudget(s),/最多可分配/)
+ s.pages=3
+ assert.deepEqual(planBudget(s).outline.map(o=>o.support.length),[0,1,2])
+})
+test('不同页数下材料完整归类，必讲不会进入备用',()=>{
+ for(let n=1;n<=20;n++){
+  const points=Array.from({length:n},(_,i)=>({claim:'判断'+i,evidence:'证据'+i,keep:i%5===0?'must':'auto',join:i%3!==0}))
+  const topics=[{name:'对照',role:'result',points}]
+  for(let pages=1;pages<=Math.ceil(n/3);pages++){
+   let p
+   try{p=planBudget({...selectionSpec(),pages,topics})}catch(e){assert.match(e.message,/超出总预算/);continue}
+   const visible=p.outline.flatMap(o=>[o,...o.support])
+   assert.equal(p.outline.length,pages)
+   assert.ok(p.outline.every(o=>!o.join&&o.support.length<=3))
+   assert.ok(!p.backup.some(b=>b.keep==='must'))
+   assert.equal(visible.length+p.backup.length,n)
+   assert.equal(new Set([...visible,...p.backup].map(x=>x.claim)).size,n)
+  }
+ }
+})

@@ -26,7 +26,7 @@ function options(){
 async function main(){
  if(action==='components'){
   if(input&&!Object.hasOwn(components,input))throw Error('未知版式 '+input)
-  return reply({ok:true,version:'0.8.0',components:Object.entries(components).filter(([k])=>!input||input===k).map(([layout,[name,min,max,usage]])=>({layout,name,min,max:max||null,usage,...(input?{example:{version:'0.7.3',theme:'blue',pages:[componentSample(layout)]}}:{})}))})
+  return reply({ok:true,version:'0.8.1',components:Object.entries(components).filter(([k])=>!input||input===k).map(([layout,[name,min,max,usage]])=>({layout,name,min,max:max||null,usage,...(input?{example:{version:'0.7.3',theme:'blue',pages:[componentSample(layout)]}}:{})}))})
  }
  const opts=options(),output=opts.get('--out')
  const store=opts.has('--project')?projectStore(opts.get('--project')!):null
@@ -94,6 +94,7 @@ async function main(){
  if(planRevision!==undefined){
   const plan=store!.plan()
   if(!planRevision||plan.planRevision!==planRevision)throw Error('篇幅方案已变化，请先读取 P'+plan.planRevision)
+  if(plan.gaps?.length)throw Error('缺少前置依据 '+plan.gaps[0].id+'，请先修订方案')
   if(plan.pages!==pages.length)throw Error('P'+planRevision+' 计划 '+plan.pages+' 页，实际 '+pages.length+' 页，请调整后重试')
  }
  const summary=pages.map((p,i)=>({page:i+1,...report[i],theme:p.theme,mode:p.mode,arrangement:p.arrangement,structure:structureReview(p),warnings:p.warnings,review:p.regions.filter(r=>r.advice).map(r=>({name:r.name,advice:r.advice}))}))
