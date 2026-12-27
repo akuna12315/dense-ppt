@@ -1088,3 +1088,40 @@ test('Agent 命令行整稿审查、试改、提交、复查形成独立版本',
   assert.equal(run('revise','--base','2').applied,false)
  }finally{fs.rmSync(dir,{recursive:true,force:true})}
 })
+
+import {extractPdf} from './extract.ts'
+test('嵌套 Form 坐标合成并在结束后恢复',()=>{
+ const ops={save:1,restore:2,transform:3,paintFormXObjectBegin:4,paintFormXObjectEnd:5,paintImageXObject:6}
+ const boxes=imageBoxes({fnArray:[3,4,3,6,5,3,6],argsArray:[[1,0,0,1,10,20],[[.5,0,0,.5,40,80]],[300,0,0,200,0,0],[],[],[200,0,0,100,0,0],[]]},ops,600,800)
+ assert.deepEqual(boxes,[{x:50,top:600,w:150,h:100},{x:10,top:680,w:200,h:100}])
+})
+function tinyPdf(){
+ const commands='BT /F1 14 Tf 15 250 Td (Chapter One) Tj ET\nq 120 0 0 90 20 60 cm /Pic Do Q\n'
+ const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
+ '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 320] /Resources << /Font << /F1 4 0 R >> /XObject << /Pic 6 0 R >> >> /Contents 5 0 R >>',
+ '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+ '<< /Length '+commands.length+' >>\nstream\n'+commands+'endstream',
+ '<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length 12 >>\nstream\nABCDEFGHIJKL\nendstream']
+ let data='%PDF-1.4\n',xref='xref\n0 7\n0000000000 65535 f \n'
+ objects.forEach((obj,i)=>{xref+=String(data.length).padStart(10,'0')+' 00000 n \n';data+=(i+1)+' 0 obj\n'+obj+'\nendobj\n'})
+ return data+xref+'trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n'+data.length+'\n%%EOF\n'
+}
+test('本地 PDF 全文索引、指定页导图、已有目录保护',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'论文 提取-')),pdf=path.join(dir,'论文.pdf'),out=path.join(dir,'scan')
+ try{
+  fs.writeFileSync(pdf,tinyPdf())
+  const scan=await extractPdf(pdf,out)
+  assert.equal(scan.pages,1)
+  assert.equal(scan.detected,1)
+  assert.match(fs.readFileSync(path.join(out,'material.txt'),'utf8'),/Chapter One/)
+  assert.equal(fs.existsSync(path.join(out,'figures.local.json')),false)
+  await assert.rejects(extractPdf(pdf,out),/已存在/)
+  await assert.rejects(extractPdf(pdf,out+'2','2'),/超出/)
+  await assert.rejects(extractPdf(pdf,out+'2','1-2'),/逗号/)
+  const run=spawnSync(process.execPath,['agent.ts','extract',pdf,'--figures','1','--out',out+'2'],{encoding:'utf8'})
+  assert.equal(JSON.parse(run.stdout).exported,1,run.stdout)
+  const f=sourcePack(JSON.parse(fs.readFileSync(path.join(out+'2','figures.local.json'),'utf8')).figures).figures[0]
+  assert.equal(f.id,'p1_1')
+  assert.equal(PNG.sync.read(Buffer.from(f.data.split(',')[1],'base64')).width,240)
+ }finally{fs.rmSync(dir,{recursive:true,force:true})}
+})

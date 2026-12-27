@@ -81,10 +81,11 @@ export function imageBoxes(ops,OPS,width,height){
  let matrix=[1,0,0,1,0,0],stack=[],boxes=[]
  for(let j=0;j<ops.fnArray.length;j++){
   const op=ops.fnArray[j],args=ops.argsArray[j]
-  if(op===OPS.save)stack.push(matrix)
-  if(op===OPS.restore)matrix=stack.pop()||matrix
-  if(op===OPS.transform){
-   const [a,b,c,d,e,f]=matrix,[u,v,w,z,x,y]=args
+  const form=op===OPS.paintFormXObjectBegin
+  if(op===OPS.save||form)stack.push(matrix)
+  if(op===OPS.restore||op===OPS.paintFormXObjectEnd)matrix=stack.pop()||matrix
+  if(op===OPS.transform||form&&args?.[0]){
+   const [a,b,c,d,e,f]=matrix,[u,v,w,z,x,y]=form?args[0]:args
    matrix=[a*u+c*v,b*u+d*v,a*w+c*z,b*w+d*z,a*x+c*y+e,b*x+d*y+f]
   }
   if(op===OPS.paintImageXObject||op===OPS.paintInlineImageXObject){

@@ -18,7 +18,7 @@ function options(){
  const args=new Map<string,string>()
  for(let i=0;i<flags.length;i+=2){
   const k=flags[i],v=flags[i+1]
-  if(!['--assets','--out','--choices','--project','--base','--revision','--percent','--page','--plan'].includes(k)||!v||v.startsWith('--')||args.has(k))throw Error('参数错误 '+k)
+  if(!['--figures','--assets','--out','--choices','--project','--base','--revision','--percent','--page','--plan'].includes(k)||!v||v.startsWith('--')||args.has(k))throw Error('参数错误 '+k)
   args.set(k,v)
  }
  return args
@@ -26,9 +26,15 @@ function options(){
 async function main(){
  if(action==='components'){
   if(input&&!Object.hasOwn(components,input))throw Error('未知版式 '+input)
-  return reply({ok:true,version:'0.9.0',components:Object.entries(components).filter(([k])=>!input||input===k).map(([layout,[name,min,max,usage]])=>({layout,name,min,max:max||null,usage,...(input?{example:{version:'0.7.3',theme:'blue',pages:[componentSample(layout)]}}:{})}))})
+  return reply({ok:true,version:'1.0.0-rc.1',components:Object.entries(components).filter(([k])=>!input||input===k).map(([layout,[name,min,max,usage]])=>({layout,name,min,max:max||null,usage,...(input?{example:{version:'0.7.3',theme:'blue',pages:[componentSample(layout)]}}:{})}))})
  }
  const opts=options(),output=opts.get('--out')
+ if(action==='extract'){
+  if(!input||!output||[...opts.keys()].some(k=>!['--project','--out','--figures'].includes(k)))throw Error('需要 extract 原文.pdf --out 新目录，可加 --figures 3,5,8')
+  const {extractPdf}=await import('./extract.ts')
+  return reply(await extractPdf(input,output,opts.get('--figures')))
+ }
+ if(opts.has('--figures'))throw Error('--figures 仅用于 extract')
  const store=opts.has('--project')?projectStore(opts.get('--project')!):null
  if(opts.has('--assets')&&action!=='plan-draft')throw Error('--assets 仅用于 plan-draft')
  if(action==='plan-draft'){

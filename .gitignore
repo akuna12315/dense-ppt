@@ -12,3 +12,7 @@ out/
 web/pdf*.mjs
 web/pdfjs-LICENSE.txt
 web/cmaps/
+# Local PDF source and extracted text
+pages.json
+material.txt
+*.local/

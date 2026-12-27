@@ -2,7 +2,18 @@
 
 用 Markdown、页面 JSON 和 Mermaid 流程图制作可编辑的中文技术汇报。Agent 提炼观点和选择版式，HTML 工作台支持手动微调。两端共用一份有版本记录的项目稿。
 
-**v0.9.0** 在预览区点击「整稿审查」，查看跨页重复、图文冲突和计划依据，先试排再应用修订。Agent 可调用 [审查和复查命令](docs/REVIEW.md)。[审稿样例](examples/review.md)故意保留一处重复。
+**v1.0.0-rc.1** 已加入本地 PDF 全文索引、指定页原图提取和独立 Skill 打包。见[安装步骤](docs/INSTALL.md)、[整稿审查](docs/REVIEW.md)与[宿主验收](docs/LOCAL-TEST.md)。当前发布候选已验证通用命令行，第三方宿主兼容性需单独验收。
+
+## 从 PDF 开始
+
+先索引全文，按 pages.json 中的 PDF 物理页码选择原图。以下第二条命令以包含第 3、7 页的材料为例。每次输出指定新目录。
+
+```sh
+node workspace.cjs extract paper.pdf --out scan.local
+node workspace.cjs extract paper.pdf --out figures.local --figures 3,7
+```
+
+宿主阅读 material.txt，核对图题和原始数值，按[篇幅策划](docs/PLANNING.md)写出方案。plan-draft 可传 --assets figures.local/figures.local.json。图片只取位图候选，文字提取不含 OCR。请在独立工作目录处理私有文档。
 
 ## 快速开始
 

@@ -86,7 +86,7 @@ dialog{max-height:92vh;overflow:auto}#editor{min-height:250px}#imageLabel{font-s
 #auditBody .improved{border-left:4px solid #187762;padding:8px 12px;color:#115c4c;background:#ecf7f4}
 #auditState{flex:1;color:#375366}
 </style>
-<header><b>Dense-PPT</b><small>0.9.0</small><strong></strong><button id="budgetOpen">篇幅策划</button><button id="planOpen">材料策划</button><label>导入 PDF<input hidden id="pdf" type="file" accept=".pdf"></label><label>打开文稿<input hidden id="md" type="file" accept=".md,.txt,.json,.mmd,.mermaid"></label><button id="sourceOpen">JSON / Mermaid</button><button id="save">保存文稿</button><button id="export" class="primary">导出 PPTX</button></header>
+<header><b>Dense-PPT</b><small>1.0.0-rc.1</small><strong></strong><button id="budgetOpen">篇幅策划</button><button id="planOpen">材料策划</button><label>导入 PDF<input hidden id="pdf" type="file" accept=".pdf"></label><label>打开文稿<input hidden id="md" type="file" accept=".md,.txt,.json,.mmd,.mermaid"></label><button id="sourceOpen">JSON / Mermaid</button><button id="save">保存文稿</button><button id="export" class="primary">导出 PPTX</button></header>
 <div id="syncBar" hidden><b id="syncInfo" style="font-size:15px">本机项目</b><span id="syncJob"></span><progress hidden id="syncMeter" max="100"></progress><span id="syncState" role="status">正在连接…</span><button id="compareRev" hidden>对照两稿</button><button id="requestAgent">交给 Agent</button><button id="saveRev">立即同步</button><button id="prevRev">下载历史稿</button></div>
 <dialog id="budget" aria-labelledby="budgetTitle">
 <nav><b id="budgetTitle">篇幅策划</b><strong id="bpVersion"></strong><button id="bpRead">读取共享方案</button><button id="bpSave">保存到项目</button><button id="bpClose">关闭</button></nav>
