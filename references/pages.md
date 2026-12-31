@@ -13,6 +13,11 @@ JSON 示例
 - 数据页参考 examples/battery.md 的表格、原图引用和分析写法。table 为二维数组，首行为表头。figures 使用 id 与 caption，assets 字典按 id 存储 PNG data URI。原图必须来自用户材料。不同工况的结果不可直接合并。
 - 将来源编号写在 source 字段，外部保留证据记录。各小节 points 可用字符串或含 text、emphasis、bullet 的对象。强调词必须出现在原句中。
 
+## 原图与模型响应
+
+单幅主图使用页面级 figures 和 auto。并列说明可自动试排为 figure。figure 是试排结果，不能作为 JSON 的 layout 值。模型只输出真实 id、caption 和页面字段，宿主使用 [import-response 说明](figure-reading.md) 绑定素材。数据图中必须区分加速比、总耗时与理想线，区分单位和来源。不得把正文的概括改写为未经核实的图中趋势。
+
 ## 三种文字强调
 
 摘要与正文可用 `**普通重点**`、`++已验证的优势++`、`^^重要问题^^`，分别为蓝、绿、红。短语标记不可嵌套，单个标记不跨行。JSON 的 summary 和 points 中可直接用相同写法。图表数据保持原值，标记只写在说明文字中。旧主题 rmb100 自动使用白底蓝色。
+`compose` 允许按比例嵌套分区，引用小节、原图与数据表。见[组件说明和示例](compose.md)。

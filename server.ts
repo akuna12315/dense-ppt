@@ -30,6 +30,10 @@ http.createServer(async(req,res)=>{
   if(u==='/defense-example')return res.end(fs.readFileSync('examples/defense.json'))
   if(u==='/budget-example')return res.end(fs.readFileSync('examples/budget.json'))
   if(u==='/design')return res.end(fs.readFileSync('examples/design.md'))
+  if(u==='/drawings'){
+   const {ids,sample}=await import('./examples/gallery/drawings.mjs')
+   return res.end(JSON.stringify(Object.fromEntries(ids.map(id=>[id,sample(id)]))))
+  }
   if(u==='/flow')return res.end(fs.readFileSync('examples/flow.json'))
   if(u==='/health')return res.end(fs.readFileSync('examples/health.md'))
   if(u==='/example')return res.end(fs.readFileSync('examples/battery.md'))

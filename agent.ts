@@ -18,7 +18,7 @@ function options(){
  const args=new Map<string,string>()
  for(let i=0;i<flags.length;i+=2){
   const k=flags[i],v=flags[i+1]
-  if(!['--figures','--assets','--out','--choices','--project','--base','--revision','--percent','--page','--plan'].includes(k)||!v||v.startsWith('--')||args.has(k))throw Error('参数错误 '+k)
+  if(!['--figures','--assets','--out','--choices','--project','--base','--revision','--percent','--page','--plan',...(['check-response','import-response','plan-cases'].includes(action)?['--pages']:[]),...(action==='plan-cases'?['--draft']:[])].includes(k)||!v||v.startsWith('--')||args.has(k))throw Error('参数错误 '+k)
   args.set(k,v)
  }
  return args
@@ -29,10 +29,160 @@ async function main(){
   return reply({ok:true,version:'1.0.0-rc.1',components:Object.entries(components).filter(([k])=>!input||input===k).map(([layout,[name,min,max,usage]])=>({layout,name,min,max:max||null,usage,...(input?{example:{version:'0.7.3',theme:'blue',pages:[componentSample(layout)]}}:{})}))})
  }
  const opts=options(),output=opts.get('--out')
- if(action==='extract'){
+ if(action==='work-draft'){
+  const {workDraft,workGuide}=await import('./examples/gallery/work-draft.mjs')
+  if(!input&&!opts.size)return reply({ok:true,cases:workGuide(),mixed:'可穿插 {page:普通页面对象} 或 W02/W04 加 images。见 references/work.md。'})
+  if(!input||!output||[...opts.keys()].some(k=>!['--out','--assets','--plan'].includes(k)))throw Error('用法 work-draft 数据.json [--plan 计划.json] [--assets 图包.json] --out 新稿.json。省略所有参数查看字段和例子')
+  const read=(file:string)=>JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''))
+  const plan=opts.has('--plan')?read(opts.get('--plan')!):undefined
+  const pack=opts.has('--assets')?read(opts.get('--assets')!):undefined
+  if(plan!==undefined&&!Array.isArray(plan?.pages))throw Error('--plan 需要 choose-cases 生成的计划')
+  if(pack!==undefined&&!Array.isArray(pack?.figures))throw Error('--assets 需要含 figures 的图片包')
+  const doc=workDraft(read(input),plan)
+  const {validatePlanPages}=await import('./tools/fit.mjs')
+  const {normalizeResponse}=await import('./tools/response.mjs')
+  const {reviewDeck,reviewPlan}=await import('./examples/gallery/plan.mjs')
+  validatePlanPages(doc,plan)
+  const raw=JSON.stringify(doc,null,2)
+  const bound=normalizeResponse(raw,pack,doc.pages.length).docs[0].value
+  const pages=layout(JSON.stringify(bound))
+  const issues=pages.flatMap((p,i)=>p.visual.issues.map(message=>'第 '+(i+1)+' 页 · '+message))
+  if(issues.length)throw Error(issues.join('；'))
+  const review=plan?reviewPlan(plan,pages.length,doc.pages):undefined
+  const deck=review?.deck??reviewDeck(doc.pages)
+  const imageIds=Object.keys(bound.assets)
+  fs.writeFileSync(output,raw+'\n',{flag:'wx'})
+  return reply({ok:true,output,count:pages.length,warnings:pages.map(p=>p.warnings),deck,
+   planAdvice:review?.pages.map(p=>p.advice),imageIds,
+   ...(imageIds.length?{next:'输出保留图号。用 import-response --assets 绑定后再 render。'}:{})})
+ }
+ if(action==='recommend-cases'||action==='choose-cases'){
+  const {recommendCases,chooseCases}=await import('./examples/gallery/plan.mjs')
+  const read=(file:string)=>JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''))
+  const choose=action==='choose-cases'
+  if(!input||[...opts.keys()].some(k=>!['--out',choose?'--choices':'--assets'].includes(k))||choose&&!opts.has('--choices'))
+   throw Error('需要证据文件或候选文件，选型时另提供 --choices')
+  const materials=opts.has('--assets')?read(opts.get('--assets')!):[]
+  if(!Array.isArray(materials))throw Error('--assets 需要按 PDF 页码排列的材料数组')
+  const result=choose?chooseCases(read(input),read(opts.get('--choices')!)):recommendCases(read(input),materials)
+  if(!output)return reply(result)
+  fs.writeFileSync(output,JSON.stringify(result,null,2)+'\n',{flag:'wx'})
+  return reply({ok:true,output,count:result.pages.length,readBeforeChoosing:result.examples?.map(c=>c.id)})
+ }
+ if(action==='plan-cases'){
+  const {selectionGuide,reviewPlan}=await import('./examples/gallery/plan.mjs')
+  if(!input&&!opts.size)return reply({ok:true,selectionGuide})
+  if(!input||[...opts.keys()].some(k=>!['--pages','--draft'].includes(k)))throw Error('用法 plan-cases 计划.json [--pages N] [--draft 文稿.json]')
+  const read=(file:string)=>JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''))
+  const draft=opts.get('--draft')
+  if(draft&&!Array.isArray(read(draft)?.pages))throw Error('文稿缺少 pages')
+  return reply(reviewPlan(read(input),opts.has('--pages')?Number(opts.get('--pages')):undefined,draft?read(draft).pages:undefined))
+ }
+ if(action==='cases'){
+  if([...opts.keys()].some(k=>k!=='--out'))throw Error('仅支持 cases [关键词或 ID] [--out 新文件.json]')
+  const {browse}=await import('./examples/gallery/index.mjs')
+  return reply(browse(input,output))
+ }
+ if(action==='designs'){
+  if([...opts.keys()].some(k=>k!=='--out'))throw Error('用法 designs [关键词或编号] [--out 示例.json]')
+  const {designs}=await import('./examples/gallery/plan.mjs')
+  const rows=designs(input)
+  if(!output)return reply({ok:true,designs:rows})
+  const pages=rows.filter(r=>r.example?.tree?.drawings).map(r=>r.example)
+  if(!pages.length)throw Error('没有可直接导出的绘图示例。省略关键词可导出所有原生绘图。')
+  const data=JSON.stringify({version:'0.7.3',theme:'blue',pages},null,2)
+  layout(data)
+  fs.writeFileSync(output,data,{flag:'wx'})
+  return reply({ok:true,output,pages:pages.length})
+ }
+ if(action==='proof'||action==='pick-proof'){
+  const pick=action==='pick-proof'
+  if(!input||!output||[...opts.keys()].some(k=>!['--out',pick?'--choices':'--assets'].includes(k))||pick&&!opts.has('--choices'))
+   throw Error('proof 稿.json [--assets 图包.json] --out 新目录 或 pick-proof 候选目录 --choices 选择.json --out 新目录')
+  const {proof,pickProof}=await import('./tools/proof.mjs')
+  const read=(f:string)=>JSON.parse(fs.readFileSync(f,'utf8').replace(/^\uFEFF/,''))
+  return reply(pick?await pickProof(input,read(opts.get('--choices')!),output):
+    await proof(read(input),opts.has('--assets')?read(opts.get('--assets')!):undefined,output))
+ }
+ if(action==='fit-response'){
+  if(!input||!output||[...opts.keys()].some(k=>!['--out','--assets','--plan'].includes(k)))throw Error('用法 fit-response 稿.json [--assets 图片包.json] [--plan 计划.json] --out 新稿.json')
+  const {fitResponse}=await import('./tools/fit.mjs')
+  const read=(f:string)=>JSON.parse(fs.readFileSync(f,'utf8').replace(/^\uFEFF/,''))
+  const {result,...report}=fitResponse(read(input),opts.has('--assets')?read(opts.get('--assets')!):undefined,opts.has('--plan')?read(opts.get('--plan')!):undefined)
+  if(report.ok)fs.writeFileSync(output,JSON.stringify(result,null,2),{flag:'wx'})
+  else process.exitCode=1
+  return reply(report)
+ }
+ if(action==='check-response'){
+  if(!input||[...opts.keys()].some(k=>!['--assets','--pages','--project'].includes(k)))throw Error('需要 check-response 文稿.json，可选 --assets figures.local.json 和 --pages N')
+  const {normalizeResponse}=await import('./tools/response.mjs')
+  const read=(file:string)=>JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''))
+  const doc=read(input),pack=opts.has('--assets')?read(opts.get('--assets')!):undefined
+  const count=doc?.pages?.length
+  if(!Array.isArray(doc?.pages)||!count||count>100||opts.has('--pages')&&count!==Number(opts.get('--pages')))throw Error('需要一份包含 '+(opts.get('--pages')||'1–100')+' 页的 0.7.3 JSON 文稿')
+  const pages=[]
+  for(const [i,p] of doc.pages.entries()){
+   try{
+    const {docs}=normalizeResponse(JSON.stringify({...doc,pages:[p]}),pack,1)
+    const {markdown}=await selectPages(JSON.stringify(docs[0].value))
+    const [result]=layout(markdown)
+    const visual=result.visual
+    const error=visual?.issues.join('；')
+    pages.push({page:i+1,ok:!error,...(error?{error}:{}),arrangement:result.arrangement,warnings:result.warnings,visual})
+   }catch(e){
+    pages.push({page:i+1,ok:false,error:(e as Error).message.replace(/^(?:JSON )?第 1 页 · /,'')})
+   }
+  }
+  // Ignore references and minor width changes when comparing compositions.
+  const signature=(node:any):string=>typeof node==='string'?node.split(':')[0]:
+   node.type+(node.connect||'')+'('+node.children.map(signature).join(',')+')'
+  const patterns=new Map<string,number[]>()
+  for(const p of pages){
+   if(!p.visual)continue
+   const input=doc.pages[p.page-1]
+   const prev=pages[p.page-2],previous=doc.pages[p.page-2]
+   if(p.visual.figureBox&&prev?.visual?.figureBox&&previous.figures[0].id===input.figures[0].id){
+    const shift=Math.max(...p.visual.figureBox.map((n:number,i:number)=>Math.abs(prev.visual.figureBox[i]-n)))
+    const changed=JSON.stringify(input.tree.callouts||input.tree.zoom)!==JSON.stringify(previous.tree.callouts||previous.tree.zoom)
+    if(shift>1)p.visual.advice.push('连续标注同一原图时图框变化 '+Math.round(shift)+' pt，请统一两页比例、图题行数与摘要高度')
+    else if(changed)continue
+   }
+   const key=p.arrangement==='compose'&&input.tree?signature(input.tree):p.arrangement+':'+input.sections?.length
+   const seen=patterns.get(key)||[]
+   seen.push(p.page)
+   patterns.set(key,seen)
+   if(seen.length>=3&&seen.length>=Math.ceil(count*.25))
+    p.visual.advice.push('本批第 '+seen.join('、')+' 页构图重复，核对是否需要同口径比较；否则按证据关系调整主次或改成上下分区')
+  }
+  const failures=pages.filter((p:any)=>!p.ok).length
+  if(failures)process.exitCode=1
+  const {reviewDeck}=await import('./examples/gallery/plan.mjs')
+  const deck=failures?undefined:reviewDeck(doc.pages)
+  return reply({ok:!failures,action,failures,pages,deck})
+ }
+ if(action==='import-response'){
+  if(!input||!output||[...opts.keys()].some(k=>!['--out','--assets','--pages'].includes(k)))throw Error('需要 import-response 响应.txt --out 新目录，可选 --assets figures.local.json 和 --pages N')
+  const {normalizeResponse}=await import('./tools/response.mjs')
+  const pack=opts.get('--assets')
+  const result=normalizeResponse(fs.readFileSync(input,'utf8'),pack?JSON.parse(fs.readFileSync(pack,'utf8').replace(/^\uFEFF/,'')):undefined,opts.has('--pages')?Number(opts.get('--pages')):undefined)
+  const dir=path.resolve(output)
+  fs.mkdirSync(dir)
+  const documents=result.docs.map(({name,value})=>{
+   const file=path.join(dir,name+'.json')
+   fs.writeFileSync(file,JSON.stringify(value,null,2),{flag:'wx'})
+   return {name,file,pages:value.pages.length}
+  })
+  return reply({ok:true,action,format:result.format,documents})
+ }
+ if(action==='figure-guide'){
+  if(!input||!output||[...opts.keys()].some(k=>!['--out','--figures'].includes(k)))throw Error('需要 figure-guide 图包.json --out 新目录，可加 --figures id1,id2')
+  const {guide}=await import('./tools/guide.mjs')
+  return reply(await guide(input,output,opts.get('--figures')))
+ }
+ if(action==='extract'||action==='extract-plates'){
   if(!input||!output||[...opts.keys()].some(k=>!['--project','--out','--figures'].includes(k)))throw Error('需要 extract 原文.pdf --out 新目录，可加 --figures 3,5,8')
   const {extractPdf}=await import('./extract.ts')
-  return reply(await extractPdf(input,output,opts.get('--figures')))
+  return reply(await extractPdf(input,output,opts.get('--figures'),action==='extract-plates'))
  }
  if(opts.has('--figures'))throw Error('--figures 仅用于 extract')
  const store=opts.has('--project')?projectStore(opts.get('--project')!):null

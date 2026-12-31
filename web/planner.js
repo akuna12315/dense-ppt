@@ -344,6 +344,9 @@ export function figureTitle(box,items,height){
  }
  for(const line of lines.sort((a,b)=>a.y-b.y)){
   const s=line.words.sort((a,b)=>a.x-b.x).map(w=>w.s).join('').replace(/^(图\d+(?:[-.]\d+)?)(?!\d)/,'$1 ').trim()
+  // Keep a searchable prefix for long captions with explicit numbering.
+  if(s.length>40&&/^(?:Fig(?:ure)?\.?\s*\d+|图\s*\d+(?:[-.]\d+)?)[：:]/i.test(s))
+   return [...s].slice(0,39).join('').trimEnd()+'…'
   if(/^(?:图\s*\d+|[（(][a-zA-Z][）)]|Fig(?:ure)?\.?\s*\d+)/i.test(s)&&s.length<=40&&!/[。；]/.test(s))return s
  }
  return ''

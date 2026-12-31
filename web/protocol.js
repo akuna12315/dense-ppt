@@ -39,6 +39,7 @@ function single(value,field){
 // Registry shared by the editor, protocol checks, agent documentation and planner.
 export const components={
  auto:['自动布局',1,0,'先看内容关系，再试排。已有表格、原图和流程图优先保留。'],
+ compose:['组合布局',1,6,'tree 递归分区，art 绘制工程图，figure 使用原图，plot/table 呈现读数，文字解释关键关系。'],
  parallel:['并列分栏',2,4,'适合独立要点或同维度对比，不画顺序箭头。'],
  cards:['并列卡片',2,4,'适合多项概念定义。各节按同一顺序说明，公式放在底部。'],
  process:['步骤流程',2,4,'前一步的输出供后一步使用。存在分支时改用流程图。'],
@@ -56,6 +57,11 @@ export function componentHelp(key){
  return name+' · '+count+' 个小节。'+why
 }
 export function componentSample(key){
+ if(key==='compose')return {layout:key,title:'复核发现两条缺失记录',summary:'批次甲的缺失项均需回查原始记录。',sections:[
+  {heading:'2 条',points:['批次甲尚未补齐的记录数。']},
+  {heading:'核对范围',points:['检查全部必填字段，按编号记录缺失项。']},
+  {heading:'复核步骤',points:['查阅原始记录。','登记补录依据。']}],
+  tree:{type:'row',ratio:[2,3],children:['metric:1',{type:'column',children:['text:2','steps:3']}]}}
  const base=['准备材料','核对记录','复核结果','归档报告']
  const h={layers:['报告层','判读层','数据层'],timeline:['第一阶段','第二阶段','第三阶段'],cause:['采样间隔增大','短时变化漏采','峰值估计偏低'],cards:['完整性','一致性','可追溯性'],parallel:['完整性','一致性','可追溯性'],flow:['复核依据'],comparison:['统计口径'],paired:['批次甲','批次乙']}[key]||base
  const body={
@@ -71,6 +77,92 @@ export function componentSample(key){
  if(key==='flow')page.mermaid='flowchart LR\nA[检查记录] --> B{完整？}\nB -->|是| C[进入复核]\nB -->|否| D[补齐记录]'
  return page
 }
+// Index references keep content editable in the existing source editor.
+export function validateTree(tree,count,pictures,table){
+ const used=new Set()
+ const drawings=tree?.drawings??[]
+ if(!Array.isArray(drawings)||drawings.length>4)throw Error('drawings 最多 4 幅')
+ drawings.forEach(drawingParts)
+ let plot=false,tableView=''
+ if(tree?.insets!==undefined){
+  if(pictures!==1||tree.zoom||tree.callouts||tree.crops||!Array.isArray(tree.insets)||tree.insets.length<2||tree.insets.length>3)
+   throw Error('insets 需要一张全图、2–3 个已核对的局部，与 zoom、callouts、crops 互斥')
+  const prior=[]
+  for(const item of tree.insets){
+   const r=item?.rect
+   if(!Array.isArray(r)||r.length!==4||r.some(v=>!Number.isFinite(v)||v<0)||r[2]<3||r[3]<3||
+     r[0]+r[2]>100||r[1]+r[3]>100||typeof item.label!=='string'||!item.label.trim()||
+     item.label.length>8||/[<>\r\n]/.test(item.label)||Object.keys(item).some(k=>!['label','rect'].includes(k)))
+     throw Error('insets 逐项填写 label（1–8 字）和图内百分比 rect [左,上,宽,高]')
+   if(prior.some(a=>r[0]<a[0]+a[2]&&a[0]<r[0]+r[2]&&r[1]<a[1]+a[3]&&a[1]<r[1]+r[3]))
+    throw Error('insets 局部窗口不得相互覆盖')
+   prior.push(r)
+  }
+ }
+ if(tree?.crops!==undefined){
+  if(!pictures||!Array.isArray(tree.crops)||tree.crops.length!==pictures||tree.zoom||tree.callouts)
+   throw Error('crops 与原图逐一对应，不能同时使用 zoom 或 callouts')
+  for(const rect of tree.crops){
+   if(rect===null)continue
+   if(!Array.isArray(rect)||rect.length!==4||rect.some(v=>!Number.isFinite(v)||v<0)||
+    rect[2]<3||rect[3]<3||rect[0]+rect[2]>100||rect[1]+rect[3]>100)
+    throw Error('crops 使用图内 [左,上,宽,高] 百分比，宽高至少 3%')
+  }
+ }
+ function visit(node,path,depth){
+  const fail=msg=>{throw Error(path+' · '+msg)}
+  if(typeof node==='string'){
+   if(/^art:[1-4]$/.test(node)){
+    if(+node.slice(4)>drawings.length||used.has(node))fail('绘图编号缺失或重复 '+node)
+    used.add(node);return
+   }
+   if(node==='plot'){
+    if(!table||plot)fail('plot 需要页级数据表且限一次')
+    plot=true
+    return
+   }
+   const m=/^(text|card|metric|steps|strip|figure):([1-6])$/.exec(node)
+   const ref=m?(m[1]==='figure'?'figure':'section')+m[2]:'table'
+   if(!m&&!['table','bars','roadmap','tracks'].includes(node))fail('组件应为 text:1、card:1、metric:1、strip:1、steps:1、figure:1、table、bars、roadmap 或 tracks')
+   if(m?+m[2]>(m[1]==='figure'?pictures:count):!table)fail('找不到 '+node)
+   if(ref==='table')tableView=node
+   if(used.has(ref))fail('重复引用 '+node)
+   used.add(ref)
+   return
+  }
+  if(depth>=3)fail('最多嵌套三层容器')
+  if(!node||!['row','column'].includes(node.type)||Object.keys(node).some(k=>!['type','children','ratio','frame','align','callouts','zoom','connect',...(depth?[]:['crops','bands','insets','drawings'])].includes(k)))fail('需要 row 或 column，使用 type、children、ratio、frame、align、callouts、connect')
+  for(const k of ['frame','align','bands'])if(k in node&&typeof node[k]!=='boolean')fail(k+' 必须为布尔值')
+  const {children,ratio}=node
+  if(!Array.isArray(children)||children.length<2||children.length>4&&!(node.type==='row'&&children.length<=6&&children.every(v=>typeof v==='string'&&v.startsWith('figure:'))))fail('需要 2–4 个子项，纯图片行最多 6 项')
+  if('connect' in node&&(node.type!=='row'||node.connect!=='arrow'))fail('connect 仅支持 row 的 arrow')
+  if('callouts' in node||'zoom' in node){
+   const [pic,notes]=children,pts=node.callouts??node.zoom
+   if(depth||node.type!=='row'||children.length!==2||pic!=='figure:1'||notes?.type!=='column'||node.connect||
+      !Array.isArray(notes.children)||!notes.children.every(c=>typeof c==='string'&&/^(text|card):[1-6]$/.test(c)))
+    fail('callouts 需要根 row，左侧 figure:1，右侧 column 仅含 text 或 card')
+   if(!Array.isArray(pts)||pts.length!==notes.children.length)fail('callouts 每个解读小节对应一个 [横向百分比,纵向百分比]')
+   const active=pts.filter(p=>p!==null)
+   if(!active.length)fail('callouts/zoom 至少保留一处有效定位')
+   if('zoom' in node){
+    if('callouts' in node||!Array.isArray(node.zoom)||pts.length>3)fail('zoom 支持 2–3 个局部框，与 callouts 互斥')
+    active.forEach((p,i)=>{
+     if(!Array.isArray(p)||p.length!==4||p.some(v=>!Number.isFinite(v)||v<0)||p[2]<3||p[3]<3||p[0]+p[2]>100||p[1]+p[3]>100)
+      fail('zoom['+i+'] 请给原图内的 [左,上,宽,高] 百分数，宽高至少 3%')
+     if(i&&p[1]<active[i-1][1]+active[i-1][3])fail('zoom 请从上至下排列互不相叠的区域')
+    })
+   }else active.forEach((p,i)=>{
+    if(!Array.isArray(p)||p.length!==2||p.some(v=>!Number.isFinite(v)||v<0||v>100))fail('callouts['+i+'] 需要两个 0–100 的百分数')
+    if(i&&p[1]<=active[i-1][1])fail('callouts 原图定位点请按从上到下顺序排列')
+   })
+  }
+  if(ratio!==undefined&&(!Array.isArray(ratio)||ratio.length!==children.length||ratio.some(v=>!Number.isFinite(v)||v<=0||v>100)))fail('ratio 请为每个子项指定 0 到 100 之间的正数')
+  children.forEach((child,i)=>visit(child,path+'.children['+i+']',depth+1))
+ }
+ visit(tree,'tree',0)
+ if(plot&&tableView&&tableView!=='table')throw Error('plot 仅可与原始 table 共用数据')
+ if(!count||count>6||pictures>6||used.size!==count+pictures+drawings.length+Number(table&&(!plot||used.has('table'))))throw Error('tree 必须恰好引用所有小节、图片及表格，最多 6 节、6 图')
+}
 function checkPage(p,strict){
  if(!p||typeof p!=='object'||Array.isArray(p))throw Error('页面应为对象')
  if('markdown' in p){
@@ -81,7 +173,7 @@ function checkPage(p,strict){
  const key=p.layout||p.mode||'auto'
  if(typeof key!=='string'||!Object.hasOwn(components,key))throw Error('未知版式 '+key)
  if(strict){
-  const extra=Object.keys(p).filter(k=>!'title summary layout mode sections mermaid table figures legend analysis source'.split(' ').includes(k))
+  const extra=Object.keys(p).filter(k=>!'title summary layout mode tree sections mermaid table figures legend analysis source'.split(' ').includes(k))
   if(extra.length)throw Error('未知页面字段 '+extra.join('、'))
   if(p.layout&&p.mode&&p.layout!==p.mode)throw Error('layout 与 mode 冲突')
  }
@@ -91,6 +183,10 @@ function checkPage(p,strict){
  if(!Array.isArray(sections))throw Error('sections 应为数组')
  const [name,min,max]=components[p.mermaid?'flow':key]
  if(strict&&(sections.length<min||max&&sections.length>max))throw Error(componentHelp(p.mermaid?'flow':key))
+ if(key==='compose'){
+  if(p.analysis?.length||p.legend||p.mermaid||sections.some(s=>s.formula||s.figures?.length||s.table))throw Error('compose 仅使用文字小节、页级 figures 和 table')
+  validateTree(p.tree,sections.length,p.figures?.length||0,!!p.table)
+ }else if('tree' in p)throw Error('tree 需要 layout:compose')
  if(key==='comparison'&&!p.table)throw Error('数据对比需要 table，含表头和数据行')
  if(p.analysis!=null&&!Array.isArray(p.analysis))throw Error('analysis 应为字符串数组')
  for(const [i,s] of sections.entries()){
@@ -112,7 +208,7 @@ function checkPage(p,strict){
   if(!p.mermaid&&!p.summary)throw Error('缺少一句话结论 summary')
   if(key==='paired'&&(p.table||p.figures?.length))throw Error('双栏图表请分别写入两个小节')
   if(key!=='paired'&&sections.some(s=>s.table))throw Error('小节内的表格需要 paired，普通表格请写在页面级 table')
-  if(p.table&&!['auto','comparison'].includes(key))throw Error(name+' 与表格冲突，请改为 comparison')
+  if(p.table&&!['auto','comparison','compose'].includes(key))throw Error(name+' 与表格冲突，请改为 comparison')
   if(p.mermaid&&sections.length>3)throw Error('流程图最多三个说明小节')
  }
 }
@@ -138,6 +234,7 @@ export function documentText(input){
    const out=['# '+single(p.title,'title')]
    if(p.summary)out.push('> '+single(p.summary,'summary'))
    if(['process','parallel','cause','grid','layers','timeline'].includes(layout))out.push('<!-- layout:'+layout+' -->')
+   if(layout==='compose')out.push('<!-- compose '+JSON.stringify(p.tree)+' -->')
    if(layout==='cards')out.push('<!-- layout:parallel -->')
    if(['paired','cards'].includes(layout))out.push('<!-- '+layout+' -->')
    if(p.mermaid||layout==='flow'){
@@ -153,7 +250,7 @@ export function documentText(input){
      })
     }
     for(const f of obj.figures||[]){
-     if(!/^[\w-]+$/.test(f.id)||/[\[\]]/.test(f.caption))throw Error('图片标识或图题有误')
+     if(!/^[\w-]+$/.test(f.id)||/[\[\]]/.test(String(f.caption).replace(/\[[^\[\]\r\n]+\](?!\()/g,'')))throw Error('图片标识或图题有误')
      out.push('!['+single(f.caption,'caption')+']('+f.id+')')
     }
    }
@@ -197,6 +294,7 @@ export function pageDocument(input){
   if(block){p.mermaid=block[1];p.layout='flow'}
   for(const line of markdown.replace(block?.[0]||'','').split('\n').map(t=>t.trim()).filter(Boolean)){
    if(line.startsWith('# '))p.title=line.slice(2)
+   else if(line.startsWith('<!-- compose ')){p.layout='compose';p.tree=JSON.parse(line.slice(13,-4))}
    else if(line.startsWith('> '))p.summary=line.slice(2)
    else if(line.startsWith('## '))p.sections.push({heading:line.slice(3),points:[]})
    else if(line.startsWith('- ')&&p.sections.length)p.sections.at(-1).points.push(line.slice(2))
@@ -361,7 +459,56 @@ export function emphasisInk(run,item){
 }
 
 export function componentManual(){
- return ['# Dense-PPT 组件手册 0.7.3','','示例均为虚构的最小语法样例，内容精简时会提示留白。正式汇报排版见 examples/thesis.md 和 examples/design.md。每个代码块是一份独立的页面文档。选择组件后先核对关系，再检查字号、图表单位和来源。','',
+ return ['# Dense-PPT 组件手册 0.7.3','','从 100 页工程样例归纳九种阅读任务。先找证据，再决定图形。下方的整页版式只是快捷写法，组合布局可以从零绘制新的内容。示例全部使用虚构材料。','',
+ '## 先定读图方式','','| 任务 | 优先表达 | 参照 |','| --- | --- | --- |',
+ '| 时间与工况 | 对齐时间轴、状态和采样点 | T06、E09 |',
+ '| 响应与门限 | 有量纲的曲线、门限与原始读数 | T07、T29 |',
+ '| 位置与剖面 | 结构和测点共享位置基准 | T20、S38 |',
+ '| 空间场与偏差 | 基准图、局部证据、标尺 | T22、E32 |',
+ '| 原图与对读 | 同视场、同方向、同尺度 | T14、E20 |',
+ '| 路径与截面 | 剖面上叠加传播路径 | S10、E24 |',
+ '| 机构与包络 | 固定件、运动件与状态重影 | S15、E31 |',
+ '| 依赖与分配 | 分叉、汇合、资源占用 | E06、S31 |',
+ '| 覆盖与闭环 | 覆盖矩阵、缺证项及下一步 | E34、E35 |','',
+ '## 先画主体，再配解释','','路径、剖面、连接和测量序列可用 art，自绘图放在 tree.drawings 中，按 art:1 至 art:4 引用。图内局部坐标从左上角开始，程序按比例缩放。rect、ellipse 画器件和边界，line、dash、arrow、poly 画传播和轮廓，label 做局部标注。看图时先查读数和位置，再查层次、对齐和空白。','',
+ '完整方法见 [百页图谱](atlas.md)、[工程绘图](drawing.md) 和 [递归组合](compose.md)。执行 node agent.ts designs S10 可看原生光路示意。T20 示范同轴曲线、S31 示范分支、E06 示范汇合、E34 示范矩阵、S38 示范图与剖面。不要把教学数据当成原文数据。','',
+ '卡片用于相互独立、可单独阅读的内容。若每张卡都要重复同一段条件，把条件移到公共位置。若读者需要跨卡对数字，优先放表或图。若要来回找图中部位，优先用引线或局部窗。','',
  '## 页面协议','','UTF-8 JSON。顶层使用 version、theme、pages 和可选的 assets。每页使用 title、summary、layout、sections。小节填写 heading 与 points。来源写入 source，插图通过 figures 中的 id 和 caption 引用 assets 内嵌的 PNG。已有 Markdown 可作为单页 markdown 字段单独使用。','','普通强调用 **关键词**，有依据的优点用 ++改善++，重要问题用 ^^警示^^。严格检查使用字符串版本 0.7.3。旧版文档按兼容模式读取。','','宿主 Agent 负责生成页面输入、检查原始证据和选择方案。排版工具在本机执行。','',
+ '## 组合布局叶子','','art:1 指向第一个绘图区。row 横排，column 纵排。每个容器用 children 放 2–4 项，ratio 按顺序给出相对比例，省略时横排等宽、纵排按内容测量。最多嵌套三层。text:1、card:1、strip:1、metric:1、steps:1 分别将第一节画成正文、卡片、横向条目、大数字或有序步骤。metric 把数值及单位放在 heading，steps 至少两点。figure:1 使用第一张页级图片。plot 可与 table 共用同一份数据绘制原生柱状图。table 和 bars 分别把页级表格画成表格或横条图。bars 用两列，第二列为同口径的非负数，单位放表头，至少一个正值。每个小节、图、表都要引用一次。','',
  ...Object.keys(components).flatMap(k=>['## '+components[k][0]+' · '+k,'',componentHelp(k),'','```json',JSON.stringify({version:'0.7.3',theme:'blue',pages:[componentSample(k)]},null,2),'```',''])].join('\n')
+}
+
+// Local drawing coordinates only. Never parse SVG, HTML, URLs or executable content.
+export function drawingParts(d){
+ const bad=msg=>{throw Error('drawing · '+msg)}
+ if(!d||!Array.isArray(d.size)||d.size.length!==2||!d.size.every(v=>Number.isFinite(v)&&v>=100&&v<=2000)||
+    !Array.isArray(d.marks)||!d.marks.length||d.marks.length>300||Object.keys(d).some(k=>!['size','marks'].includes(k)))bad('需要 size [宽,高] 和 1–300 个 marks')
+ const [W,H]=d.size,parts=[],labels=[]
+ const color=c=>{if(typeof c!=='string'||!/^(?:[0-9a-f]{6}|none)$/i.test(c))bad('颜色用六位 RGB 或 none');return c.toUpperCase()}
+ const valid=(x,y)=>Number.isFinite(x)&&Number.isFinite(y)&&x>=0&&x<=W&&y>=0&&y<=H
+ for(const [i,m] of d.marks.entries()){
+  const fail=msg=>bad('marks['+i+'] '+msg)
+  if(!Array.isArray(m))fail('需要图元数组')
+  const [kind,x,y,w,h,c,s,l]=m
+  if(kind==='label'){
+   if(m.length!==6||typeof w!=='string'||!w.trim()||w.length>70||/[<>\r\n]/.test(w)||!Number.isFinite(h)||h<10||h>72||!valid(x,y)||color(c)==='NONE')fail('label 需要中心 x,y、单行文字、字号和颜色')
+   const width=[...w].reduce((n,a)=>n+(a.charCodeAt(0)>127?1:/[A-Z]/.test(a)?.73:.54)*h,0)
+   const box={x:x-width/2,y:y-.6*h,w:width,h:h*1.2}
+   if(!valid(box.x,box.y)||!valid(box.x+box.w,box.y+box.h))fail('文字越界 '+w)
+   if(labels.some(b=>b.x<box.x+box.w&&box.x<b.x+b.w&&b.y<box.y+box.h&&box.y<b.y+b.h))fail('文字相撞 '+w)
+   labels.push(box)
+   parts.push({kind,x,y,text:w,size:h,ink:color(c),width})
+  }else if(['rect','ellipse'].includes(kind)){
+   if(m.length!==8||!valid(x,y)||!Number.isFinite(w)||!Number.isFinite(h)||w<=0||h<=0||!valid(x+w,y+h))fail('矩形或椭圆外框越界')
+   parts.push({kind,x,y,w,h,fill:color(c),stroke:color(s),line:l})
+  }else if(['line','arrow','dash','poly'].includes(kind)){
+   const closed=kind==='poly'
+   if(m.length!==(closed?5:4)||!Array.isArray(x)||x.length<(closed?3:2)||x.length>256||!x.every(p=>Array.isArray(p)&&p.length===2&&valid(...p)))fail('折线或多边形需要图内点列')
+   const xs=x.map(p=>p[0]),ys=x.map(p=>p[1]),a=Math.min(...xs),b=Math.min(...ys)
+   parts.push({kind,x:a,y:b,w:Math.max(...xs)-a,h:Math.max(...ys)-b,points:x,fill:closed?color(y):'NONE',stroke:color(closed?w:y),line:closed?h:w})
+  }else fail('未知图元')
+  const part=parts.at(-1)
+  if(kind!=='label'&&(!Number.isFinite(part.line)||part.line<=0||part.line>15||part.fill==='NONE'&&part.stroke==='NONE'))fail('笔宽或颜色不合法')
+ }
+ return parts
 }

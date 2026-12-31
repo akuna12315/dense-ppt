@@ -11,10 +11,12 @@ export async function selectPages(input:string,choices:Record<string,number>={})
  const data='\n'+assets.join('\n')
  for(const [i,raw] of source.entries()){
   const md=raw.trim(),page=i+1,index=choices[String(page)]??0
-  const fixed=/^<!-- (?:cards|rows|layout:\w+|paired|inset|columns) -->/m.test(md)||/^(?:\||!\[|```mermaid)/m.test(md)
+  const fixed=/^<!-- (?:compose .+|cards|rows|layout:\w+|paired|inset|columns) -->/m.test(md)||/^(?:\||!\[|```mermaid)/m.test(md)
   if(fixed){
    if(index!==0)throw Error('第 '+page+' 页为固定版式')
-   const p=layout(md+data)[0]
+   let p
+   try{p=layout(md+data)[0]}
+   catch(e){throw Error((e as Error).message.replace(/^第 1 页 · /,'第 '+page+' 页 · '))}
    report.push({page,title:p.title,fixed:true,name:p.arrangement,warnings:p.warnings})
    selected.push(md);continue
   }

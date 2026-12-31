@@ -38,3 +38,5 @@ node "T/agent.ts" extract "原文.pdf" --out chosen.local --figures 3,7
 ## 发布维护
 
 在全新检出的仓库运行 npm ci、npm test、npm run verify、npm run bundle 和 npm run package:skill。dist 中 HTML 可独立使用，ZIP 解压后按上文安装。打包脚本只读取列出的公开路径，不包含 node_modules 和本地项目。只从干净的公开源码打包，已有同名 ZIP 时拒绝覆盖。发布前在中文和空格路径安装，并用另一项目运行自检。由外部宿主独立执行 [T11](LOCAL-TEST.md) 后再记录对应宿主的兼容性。
+
+同版本多次本地演练时，可指定全新的输出路径 `npm run package:skill -- --out "../试装 02/dense-ppt.zip"`。仍使用公开文件清单和拒绝覆盖策略。安装包不含 examples/regression 中的历史反例，所以解压后 npm test 会跳过 archived designs 测试。完整回归应在源码目录另跑一次。

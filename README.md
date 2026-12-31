@@ -1,10 +1,24 @@
 # Dense-PPT
 
+[工作汇报实作手册](references/work.md) · 运行 `node agent.ts designs 工作汇报 --out work.json` 获取十个可执行案例，按编号如 W08 可单独导出。
+
+[离线页面案例库](examples/gallery/index.html)　下载 HTML 后可搜索、放大预览并保存单页 JSON。Agent 可直接运行 `node agent.ts cases "技术路线"`，详见[案例使用方法](references/design-cases.md)。案例使用虚构数据。
+
 **新会话从这里开始**　[开发交接与 Qwen 使用指南](docs/HANDOFF.md)包含职责分工、可复制任务、输入样例、项目同步和代码导航。
 
 用 Markdown、页面 JSON 和 Mermaid 流程图制作可编辑的中文技术汇报。Agent 提炼观点和选择版式，HTML 工作台支持手动微调。两端共用一份有版本记录的项目稿。
 
 **v1.0.0-rc.1** 已加入本地 PDF 全文索引、指定页原图提取和独立 Skill 打包。见[安装步骤](docs/INSTALL.md)、[整稿审查](docs/REVIEW.md)与[宿主验收](docs/LOCAL-TEST.md)。当前发布候选已验证通用命令行，第三方宿主兼容性需单独验收。
+
+[工程图绘制与数据示例](references/drawing.md)　运行 `node agent.ts designs --out samples.json` 导出六页自包含样稿，运行 `node agent.ts render samples.json --out samples.pptx` 生成可编辑演示文稿。
+
+新稿可在 Windows 上用 PowerPoint [渲染多种候选并由宿主看图选择](references/compose.md#候选实拍)。`proof` 输出逐页候选图，`pick-proof` 保存所选的可编辑稿及选择记录。
+
+读图助手支持 `agent.ts extract-plates` 保留分图并提取合图候选，`agent.ts figure-guide` 另存原图与百分比网格预览。使用方法见 [SKILL.md](SKILL.md#长材料的篇幅策划)。合图按几何位置推测，使用前应核对源页。
+
+## 论文图解案例
+
+[一张图的单页速讲与四页精讲](references/figure-reading.md)展示如何定位证据、按讲述时间取舍、保留可编辑标记。包含两份样例的本地重建方法。单图自动图文分区已进入共用引擎。模型原始响应可经 agent.ts import-response 导入并绑定原图，再按文稿分别试排。
 
 ## 从 PDF 开始
 
@@ -35,6 +49,12 @@ npm start
 
 ## 让 Agent 接手
 
+安装 [dense-ppt 技能](docs/INSTALL.md) 后，下面这句话就能发起任务。
+
+> 用 dense-ppt 把这份报告做成 20 页技术汇报，重点讲验证方法、实测结果和剩余风险。
+
+技能负责提取证据、阅读候选、比较自拟布局、整稿试排和导出。已有稿只需说明修改范围。
+
 让能读写本地文件并执行 Node.js 的宿主读取 [SKILL.md](SKILL.md)。已有项目先读 brief。以下演练使用全新目录，首次发布前确认 revision 为 0。
 
 ```sh
@@ -62,3 +82,13 @@ added 和 cleared 分别列出新增与消除的结构提示。诊断只衡量�
 - `npm run bundle` 生成 dist 下的单文件 HTML，可离线编辑与导出。共享项目同步需要本机服务。
 - 工作台源稿与导出的 PowerPoint 文件各自独立。请保留 .dense-ppt 目录。快照可能包含完整原图，请勿提交私有稿件及审稿输出。
 - 本项目原创代码按 [Apache-2.0](LICENSE) 分发。依赖各自保留原许可。npm 安装后由 tools/pdf.cjs 从 pdfjs-dist 复制浏览器资源和许可证。package.json 中 private 防止误发 npm，不影响 GitHub 源码使用。
+
+## 按材料选构图和试排
+
+运行 node agent.ts designs 热像 检索设计说明，node agent.ts designs T15 查看含示例的构图。[100 页设计索引](references/atlas.md)按九类关系组织。10 个图文案例与 6 个[原生绘图案例](references/drawing.md)配有可执行示例。示例图片需按原图编号绑定。推荐流程在 recommend-cases 的 inspiration 返回相关说明，符合材料条件时在 candidates 返回可选案例。
+
+新建稿可执行 node agent.ts fit-response draft.json --assets figures.local.json --out trial.json，比较同一批证据在不同宽高比例下的试排结果。仅对 compose 试排，不覆盖已有文件。追加 --plan plan.json 时，根据所选案例为可比较表格试排同源柱图，保留原表。正文和证据不变。局部放大可用 insets，需先看图核实选区。coveragePct 表示近似占用率，不能替代视觉或事实核验。非组合页仍须 check-response 和预览。
+
+## 组合布局
+
+[递归分区与组件用法](references/compose.md)介绍如何在同一页组合大数字、横条图、表格、原图和文字。运行 node agent.ts components compose 查看 JSON 示例。用 node agent.ts check-response draft.json 逐页检查模型文稿，不写项目文件。

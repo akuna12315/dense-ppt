@@ -42,6 +42,11 @@ test('local HTTP, preview and export only',{timeout:12000},async()=>{
  for(const route of ['/draft','/plan','/choose'])assert.equal((await post(route,md)).status,400)
  assert.equal((await fetch(base+'/config')).status,400)
  assert.equal((await(await post('/preview',md)).json()).length,4)
+ const tree=JSON.stringify({version:'0.7.3',pages:[componentSample('compose')]})
+ const view=await(await post('/preview',tree)).json()
+ assert.deepEqual(view,JSON.parse(JSON.stringify(layout(tree))))
+ const ppt=await JSZip.loadAsync(await(await post('/export',tree)).arrayBuffer())
+ assert.match(await ppt.file('ppt/slides/slide1.xml')!.async('string'),/步骤2_1/)
  assert.equal((await(await post('/export',md)).arrayBuffer()).byteLength>10000,true)
  }finally{child.kill()}
 })
@@ -77,6 +82,9 @@ test('long columns reflow into rows without losing text',()=>{
 test('compact table and grid checks',async()=>{
  const pages=layout(md)
  assert.ok(pages.every(p=>p.grid.maxRows<=2&&p.grid.maxCols<=2&&!p.warnings.length))
+ assert.equal(pages[1].visual.issues.length,0)
+ assert.equal(pages[1].visual.images.length,2)
+ assert.ok(pages[1].visual.advice.length>0)
  const zip=await JSZip.loadAsync(await render(pages))
  const xml=await zip.file('ppt/slides/slide2.xml').async('string')
  const rows=[...xml.matchAll(/<a:tr h="(\d+)"/g)]
@@ -510,11 +518,11 @@ import {components,componentSample,componentManual} from './web/protocol.js'
 
 test('组件手册所有示例可直接预览及导出',async()=>{
  const samples=[...componentManual().matchAll(/```json\n([\s\S]*?)\n```/g)].map(m=>JSON.parse(m[1]))
- assert.equal(samples.length,11)
+ assert.equal(samples.length,12)
  const pages=samples.flatMap(doc=>layout(JSON.stringify(doc)))
  assert.deepEqual(samples.map(d=>d.pages[0].layout),Object.keys(components))
  const z=await JSZip.loadAsync(await render(pages))
- assert.equal(z.file(/^ppt\/slides\/slide\d+\.xml$/).length,11)
+ assert.equal(z.file(/^ppt\/slides\/slide\d+\.xml$/).length,12)
 })
 test('严格版式检查包含页码、小节位置及修正建议',()=>{
  const run=p=>documentText(JSON.stringify({version:'0.7.3',pages:[componentSample('flow'),p]}))
@@ -536,7 +544,7 @@ test('宿主从独立工作目录用标准输入试排、选版、生成，拒�
    assert.equal(p.status,r.ok?0:1)
    return r
   }
-  assert.equal(call(['components']).components.length,11)
+  assert.equal(call(['components']).components.length,12)
   const probe=call(['inspect','-'])
   assert.equal(probe.pages[0].candidates[0].name,'四宫格')
   assert.equal(fs.readdirSync(temp).length,0)
@@ -1124,4 +1132,968 @@ test('本地 PDF 全文索引、指定页导图、已有目录保护',async()=>{
   assert.equal(f.id,'p1_1')
   assert.equal(PNG.sync.read(Buffer.from(f.data.split(',')[1],'base64')).width,240)
  }finally{fs.rmSync(dir,{recursive:true,force:true})}
+})
+import {normalizeResponse} from './tools/response.mjs'
+
+function figureFixture(width=180,height=180,n=3){
+ const data='data:image/png;base64,'+PNG.sync.write(new PNG({width,height})).toString('base64')
+ const sections=Array.from({length:n},(_,i)=>({heading:'观察位置'+(i+1),points:['保留第 **'+(i+1)+'** 组的采样区间。','以相同口径核对各组观测值。']}))
+ const page={layout:'auto',title:'各组观测差异',summary:'各组使用同一批样本。',source:'PDF p.2',sections,figures:[{id:'real_1',caption:'观测原图'}]}
+ return {paper:{version:'0.7.3',theme:'blue',pages:[page]},data,pack:{figures:[{id:'real_1',data}]}}
+}
+test('单张原图自动分区，原始比例、强调、定位、正文和图题均保留',async()=>{
+ for(const ratio of [1,2]){
+  const {paper,data}=figureFixture(180*ratio)
+  const input=JSON.stringify({...paper,assets:{real_1:data}})
+  const p=layout(input)[0],pic=p.items.find(i=>i.kind==='image')!
+  assert.equal(p.arrangement,'figure')
+  assert.ok(Math.abs(pic.w/pic.h-ratio)<1e-8&&pic.w*pic.h>960*540*.20)
+  assert.equal(pic.data,data)
+  assert.equal(p.regions.length,4)
+  assert.equal(p.items.filter(i=>/^正文/.test(i.id)).length,6)
+  assert.ok(p.items.find(i=>i.id==='正文0')!.runs.flat().some(r=>r.strong&&r.text==='1'))
+  assert.equal(p.items.find(i=>i.id==='图题0')?.text,'观测原图')
+  const result=await selectPages(input)
+  assert.equal(layout(result.markdown)[0].arrangement,'figure')
+  assert.equal((await JSZip.loadAsync(await render([p]))).file(/ppt\/media\/.*\.png$/).length,1)
+ }
+})
+test('自动图文不改写显式卡片、流程、双图或指定项目符号',()=>{
+ const {paper,data}=figureFixture()
+ const p=paper.pages[0]
+ const get=()=>layout(JSON.stringify({...paper,assets:{real_1:data}}))[0]
+ for(const k of ['cards','process','parallel']){
+  p.layout=k
+  assert.equal(get().arrangement,'cards')
+ }
+ p.layout='auto'
+ p.figures.push({...p.figures[0],caption:'第二张原图'})
+ assert.equal(get().items.filter(i=>i.kind==='image').length,2)
+ p.figures.pop()
+ p.sections[0].points[0]='◆ 位置核验'
+ assert.equal(get().items.find(i=>i.id==='正文0')?.bullet,'◆')
+})
+test('超量配图页区分小节数量、标题宽度、正文行数，试排报告真实页码',async()=>{
+ const {paper,data}=figureFixture()
+ const p=structuredClone(paper.pages[0])
+ paper.pages.push(p)
+ const get=()=>selectPages(JSON.stringify({...paper,assets:{real_1:data}}))
+ p.sections[1].points=['同一工况下验证观测记录。'.repeat(80)]
+ await assert.rejects(get(),/第 2 页.*观察位置2.*精简约 \d+ 行/)
+ p.sections[1].heading='过长的小标题'.repeat(11)
+ await assert.rejects(get(),/第 2 页.*小标题/)
+ p.sections.push(p.sections[0],p.sections[0])
+ await assert.rejects(get(),/第 2 页.*5 个小节/)
+})
+test('模型响应兼容单稿、嵌套双稿、双围栏和 CRLF，按引用绑定原图',()=>{
+ const {paper,pack,data}=figureFixture()
+ const talk={...paper,pages:[...paper.pages,...paper.pages]}
+ const fenced=v=>'```json\r\n'+JSON.stringify(v)+'\r\n```'
+ const single=normalizeResponse(JSON.stringify(paper),pack)
+ assert.equal(single.docs[0].name,'pages')
+ for(const v of [JSON.stringify({brief:paper,talk}),fenced({version:'0.7.3',theme:'blue',brief:paper,talk}),'说明\r\n'+fenced(talk)+'\r\n速讲稿\r\n'+fenced(paper)+'\r\n完成']){
+  const {docs}=normalizeResponse(v,pack)
+  assert.equal(docs.length,2)
+  assert.deepEqual(docs.find(d=>d.name==='brief').value.pages,paper.pages)
+  assert.deepEqual(docs.find(d=>d.name==='talk').value.assets,{real_1:data})
+ }
+})
+test('模型响应不得混入伪造素材、歧义稿、截断或含未知字段的内容',()=>{
+ const {paper,pack}=figureFixture()
+ const one=JSON.stringify(paper),f='```json\n'+one+'\n```\n'
+ assert.throws(()=>normalizeResponse(one),/缺少原图/)
+ for(const input of [f+f,f+'```json\n{',one.slice(0,-1),JSON.stringify({...paper,assets:{}}),JSON.stringify({...paper,bogus:1})])
+  assert.throws(()=>normalizeResponse(input,pack))
+})
+test('仅按指定页数合并完整单页代码块，保留小节数约束',()=>{
+ const {paper,pack}=figureFixture()
+ const page=paper.pages[0]
+ const block=p=>'```json\n'+JSON.stringify(p)+'\n```\n'
+ const raw=block(page)+block({...page,title:'第二页'})+block({...page,title:'第三页'})
+ assert.throws(()=>normalizeResponse(raw,pack))
+ assert.throws(()=>normalizeResponse(raw,pack,4))
+ assert.throws(()=>normalizeResponse(raw+block({...page,layout:'grid'}),pack,4),/第 4 页/)
+ const result=normalizeResponse(raw,pack,3)
+ assert.equal(result.format,'page-blocks')
+ assert.equal(result.docs[0].value.pages[2].title,'第三页')
+})
+test('组合布局三层嵌套、分区审稿与快照回读保留结构',async()=>{
+ const p=componentSample('compose')
+ p.sections.push({heading:'条件',points:['统一输入条件。']})
+ p.tree.children[1].children[0]={type:'row',children:['card:2','strip:4']}
+ const input=JSON.stringify({version:'0.7.3',pages:[p]})
+ const result=await selectPages(input)
+ assert.equal(result.report[0].fixed,true)
+ const [a]=layout(result.markdown)
+ assert.equal(a.arrangement,'compose')
+ assert.equal(a.regions.length,4)
+ assert.deepEqual(layout(JSON.stringify(pageDocument(result.markdown)))[0],a)
+ assert.ok(a.items.some(x=>x.id==='步骤2_1'))
+})
+test('相近双栏共用列线，同排标题对齐，文字组可取消无填充框',async()=>{
+ const p=componentSample('compose')
+ p.sections=['甲','乙','丙','丁'].map((heading,i)=>({heading,points:[i===3?'测量结果与误差范围。'.repeat(4):'测量结果。']}))
+ const run=(enabled:boolean)=>layout(JSON.stringify({version:'0.7.3',pages:[{...p,tree:{
+  type:'column',align:enabled,children:[[4,5],[1,1]].map((ratio,i)=>({
+   type:'row',ratio,frame:enabled,children:['text:'+(2*i+1),'text:'+(2*i+2)]
+  }))
+ }}]}))
+ const [a]=run(true),[b]=run(false)
+ const title=(page:typeof a,i:number)=>page.items.find(x=>x.id==='小标题'+i)!
+ assert.equal(title(a,1).x,title(a,3).x)
+ assert.equal(title(a,2).y,title(a,3).y)
+ assert.notEqual(title(b,1).x,title(b,3).x)
+ assert.equal(b.backdrop.filter(x=>x.outline).length,0)
+ const zip=await JSZip.loadAsync(await render([a]))
+ const xml=await zip.file('ppt/slides/slide1.xml')!.async('string')
+ assert.equal(xml.match(/文字组边框[^]*?<\/a:prstGeom><a:noFill\/>/g)?.length,2)
+})
+test('要点数不同的卡片正文首行共用起点',()=>{
+ const p=componentSample('cards')
+ p.sections=['甲','乙','丙','丁'].map((heading,i)=>({heading,points:['测量范围。','误差来源。','复核条件。'].slice(0,i+1)}))
+ const [a]=layout(JSON.stringify({version:'0.7.3',pages:[p]}))
+ const starts=a.items.filter(x=>/^正文\d$/.test(x.id)).map(x=>x.y)
+ assert.equal(starts.length,4)
+ assert.equal(new Set(starts).size,1)
+})
+test('组合布局拒绝漏项、重用、深层嵌套、错误比例和超长正文',()=>{
+ const p=componentSample('compose')
+ const run=(tree:any)=>layout(JSON.stringify({version:'0.7.3',pages:[{...p,tree}]}))
+ assert.throws(()=>run('text:1'),/所有小节/)
+ assert.throws(()=>run({...p.tree,ratio:[0,1]}),/ratio/)
+ assert.throws(()=>run({...p.tree,children:['metric:1','text:1']}),/重复引用/)
+ assert.throws(()=>run({...p.tree,children:['figure:1','text:1']}),/找不到/)
+ const col=(child:any)=>({type:'column',children:[child,'text:2']})
+ assert.throws(()=>run(col(col(col(col('text:1'))))),/三层/)
+ p.sections[1].points=['长句'.repeat(200)]
+ assert.doesNotThrow(()=>run(p.tree))
+ p.tree.children[1].ratio=[1,1]
+ assert.throws(()=>run(p.tree),/children.*精简/)
+ delete p.tree.children[1].ratio
+ p.sections[1].points=['长句'.repeat(400)]
+ assert.throws(()=>run(p.tree),/children.*精简/)
+})
+test('组合布局输出可编辑原图、表格与等比例条形',async()=>{
+ const {data}=figureFixture()
+ const p={...componentSample('compose'),sections:[{heading:'同一窗口',points:['两批数据统一采集。']}],figures:[{id:'real_1',caption:'记录原图'}],table:[['项目','件数'],['甲',20],['乙',10]],tree:{type:'row',children:['figure:1',{type:'column',children:['table','text:1']}]}}
+ const raw=()=>JSON.stringify({version:'0.7.3',pages:[p],assets:{real_1:data}})
+ const pages=layout(raw())
+ const z=await JSZip.loadAsync(await render(pages))
+ const xml=await z.file('ppt/slides/slide1.xml')!.async('string')
+ assert.match(xml,/<a:tbl>/);assert.match(xml,/<p:pic>/)
+ p.tree.children[1].children[0]='bars'
+ const bars=layout(raw())[0].items.filter(a=>a.id.startsWith('条形'))
+ assert.equal(bars[0].w,2*bars[1].w)
+ p.table[1][1]=-1
+ assert.throws(()=>layout(raw()),/非负/)
+})
+test('check-response 一次返回多页错误、保留成功页且不写文件',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dense-check-'))
+ try{
+  const p=componentSample('compose')
+  const doc={version:'0.7.3',pages:[p,{...p,tree:'text:1'},{...p,tree:{...p.tree,ratio:[1]}}]}
+  const file=path.join(dir,'reply.json')
+  fs.writeFileSync(file,JSON.stringify(doc))
+  const check=()=>spawnSync(process.execPath,[path.resolve('agent.ts'),'check-response',file,'--pages','3'],{cwd:dir,encoding:'utf8'})
+  const raw=check(),r=JSON.parse(raw.stdout)
+  assert.equal(raw.status,1)
+  assert.equal(r.failures,2)
+  assert.equal(r.pages[0].arrangement,'compose')
+  assert.match(r.pages[1].error,/所有小节/)
+  assert.match(r.pages[2].error,/ratio/)
+  fs.writeFileSync(file,JSON.stringify({...doc,pages:[p,p,p]}))
+  const repeated=check()
+  assert.equal(repeated.status,0)
+  assert.match(JSON.parse(repeated.stdout).pages[2].visual.advice.join(),/构图重复/)
+  assert.deepEqual(fs.readdirSync(dir),['reply.json'])
+ }finally{fs.rmSync(dir,{recursive:true,force:true})}
+})
+test('纵排按实际子项分配，明确比例优先，科学图题方括号保留',()=>{
+ const p=componentSample('compose')
+ p.tree={type:'column',children:['text:1','strip:2']}
+ p.sections=[{heading:'上下文',points:['核对记录。'.repeat(18)]},{heading:'限制',points:['仅适用于甲批。']}]
+ const doc=()=>JSON.stringify({version:'0.7.3',pages:[p]})
+ const [first]=layout(doc())
+ assert.ok(first.regions[0].h>first.regions[1].h)
+ p.tree.ratio=[1,1]
+ const [second]=layout(doc())
+ assert.equal(second.regions[0].h,second.regions[1].h)
+ const {paper,data}=figureFixture()
+ paper.pages[0].figures[0].caption='[Ne II] 谱线'
+ const [fig]=layout(JSON.stringify({...paper,assets:{real_1:data}}))
+ assert.ok(fig.items.some(a=>a.text==='[Ne II] 谱线'))
+ paper.pages[0].figures[0].caption='伪造](id)![内容'
+ assert.throws(()=>documentText(JSON.stringify(paper)),/图题/)
+})
+test('递归表格按内容定列宽，允许长单词及短数字并存',()=>{
+ const p=componentSample('compose')
+ p.tree={type:'row',children:['text:1','table']}
+ p.sections=p.sections.slice(0,1)
+ p.table=[['项目','值','单位'],['DataProcessingPipeline',12,'秒']]
+ const t=layout(JSON.stringify({version:'0.7.3',pages:[p]}))[0].items.find(v=>v.kind==='table')!
+ assert.ok(t.widths[0]>t.widths[1])
+ assert.ok(Math.abs(t.widths.reduce((a,b)=>a+b)-t.w)<.01)
+})
+test('总览页报告重复、编排说明与层级问题，保留原文',()=>{
+ const p=componentSample('compose')
+ p.summary='在连续六个月的在轨调试期间实测仪器响应，评估任务风险。'
+ p.sections=['报告范围','对照口径','证据基础','总体结论'].map((heading,i)=>({heading,points:[i?'对照组响应稳定。':'在连续六个月的在轨调试期间实测仪器响应。']}))
+ p.tree={type:'column',children:['strip:1',{type:'row',children:['card:2','card:3']},'text:4']}
+ const [a]=layout(JSON.stringify({version:'0.7.3',pages:[p]}))
+ assert.equal(a.visual.role,'总览')
+ assert.match(a.visual.issues.join(),/重复/)
+ assert.match(a.visual.issues.join(),/报告本身/)
+ assert.match(a.visual.advice.join(),/混用/)
+ assert.ok(a.backdrop.some(x=>x.id==='结论强调3'))
+ assert.ok(a.items.some(x=>x.id==='正文0'&&x.text?.includes('六个月')))
+})
+test('短卡片上下空白给出建议但不阻塞',()=>{
+ const p=componentSample('cards')
+ p.sections=['测量','结果','限制'].map(heading=>({heading,points:['只比较同一批样本。','控制光照条件。']}))
+ const [a]=layout(JSON.stringify({version:'0.7.3',pages:[p]}))
+ assert.match(a.visual.advice.join(),/上下空白/)
+ assert.equal(a.visual.issues.length,0)
+})
+test('混排文字、卡片和横条共用首行，并暴露试排行数',()=>{
+ const p=componentSample('compose')
+ p.tree={type:'row',children:['text:1','card:2','strip:3']}
+ p.sections=['样本','对照','条件'].map((heading,i)=>({heading,points:[i?'样本条件一致。':'在相同环境下对照各组样本。'.repeat(5)]}))
+ const [a]=layout(JSON.stringify({version:'0.7.3',pages:[p]}))
+ assert.equal(a.visual.rows[0].offsetPt,0)
+ assert.ok(a.visual.rows[0].lines[0]>3)
+ assert.match(a.visual.advice.join(),/正文行数/)
+ assert.equal(new Set(a.items.filter(x=>/^小标题\d$/.test(x.id)).map(x=>x.y)).size,1)
+})
+test('独占整行的居中小图须重排，改为图旁解读可通过',()=>{
+ const {paper,data}=figureFixture(360,180)
+ const check=(tree:any)=>layout(JSON.stringify({...paper,assets:{real_1:data},pages:[{...paper.pages[0],layout:'compose',tree}]}))[0].visual
+ const row={type:'row',children:['text:1','card:2','strip:3']}
+ const bad=check({type:'column',ratio:[2,3],children:['figure:1',row]})
+ assert.match(bad.issues.join(),/单图独占整行/)
+ const mid=check({type:'column',ratio:[31,69],children:[row,'figure:1']})
+ assert.ok(mid.images[0].alone)
+ assert.ok(mid.images[0].widthPct>=52&&mid.images[0].widthPct<68,String(mid.images[0].widthPct))
+ assert.match(mid.issues.join(),/左右留白/)
+ const good=check({type:'row',children:['figure:1',{...row,type:'column'}]})
+ assert.equal(good.images[0].alone,false)
+ assert.equal(good.issues.length,0)
+})
+test('双行图题按实际行高为原图留出空间',()=>{
+ const {paper,data}=figureFixture()
+ const caption='采样时段与对照组的变化趋势及重复观测区间'.repeat(2)
+ paper.pages[0].figures[0].caption=caption
+ const p=layout(JSON.stringify({...paper,assets:{real_1:data}}))[0]
+ const c=p.items.find(a=>a.id==='图题0')!,img=p.items.find(a=>a.kind==='image')!
+ assert.equal(p.arrangement,'figure')
+ assert.equal(c.runs.length,2)
+ assert.equal(c.text.replaceAll('\n',''),caption)
+ assert.ok(img.y>=c.y+c.h+9.9)
+})
+
+test('gallery entries are standalone pages with checked offline previews',async()=>{
+ const {cases,documentFor}=await import('./examples/gallery/index.mjs')
+ const html=readFixture('examples/gallery/index.html')
+ const embedded=JSON.parse(html.match(/const entries=(\[.*\]),assets=/)![1])
+ assert.equal(new Set(cases.map(c=>c.id)).size,cases.length)
+ assert.equal(embedded.length,cases.length)
+ for(const [i,c] of cases.entries()){
+  const {src,n,...meta}=embedded[i]
+  assert.equal(n,i+1)
+  assert.match(src,/^data:image\/png;base64,iVBOR/)
+  assert.deepEqual(meta,c)
+  const [p]=layout(JSON.stringify(documentFor(c)))
+  assert.deepEqual(p.visual.issues,[],c.id)
+  assert.equal(p.visual.images.length,c.page.figures?.length||0)
+ }
+})
+
+test('gallery queries select by evidence and only export exact IDs to new files',async()=>{
+ const {browse}=await import('./examples/gallery/index.mjs')
+ for(const [query,id] of [['局部放大','zoom'],['技术路线 任务分解','roadmap'],['多轨时间轴','tracks'],['风险矩阵','riskmap'],['部件定位','locate']]){
+  const result=browse(query)
+  assert.equal(result.cases[0].id,id)
+  assert.ok(!result.cases[0].page)
+ }
+ assert.equal(browse('zznoresult').total,0)
+ const file=path.join(fs.mkdtempSync(path.join(os.tmpdir(),'gallery-')),'sample.json')
+ assert.throws(()=>browse('局部放大',file))
+ browse('zoom',file)
+ assert.throws(()=>browse('locate',file),/EEXIST/)
+ assert.deepEqual(Object.keys(JSON.parse(readFixture(file)).assets),['camera'])
+})
+
+test('archived designs remain regression-only fixtures',{skip:!fs.existsSync('examples/regression/cases.json')},async()=>{
+ const {cases:active}=await import('./examples/gallery/index.mjs')
+ const cases=JSON.parse(readFixture('examples/regression/cases.json'))
+ const assets=JSON.parse(readFixture('examples/regression/assets.json'))
+ const doc=id=>({version:'0.7.3',theme:'blue',pages:[cases.find(c=>c.id===id).page],assets})
+ for(const c of cases){
+  assert.ok(!active.some(a=>a.id===c.id))
+  assert.deepEqual(layout(JSON.stringify(doc(c.id)))[0].visual.issues,[])
+ }
+ const [pair]=layout(JSON.stringify(doc('pair')))
+ assert.ok(pair.visual.space.coveragePct>40)
+ assert.ok(pair.visual.space.emptyHeightPct<20)
+ const sample=structuredClone(doc('handoff'))
+ const page=sample.pages[0]
+ delete page.table
+ page.tree=page.tree.children[0]
+ const [sparse]=layout(JSON.stringify(sample))
+ assert.ok(sparse.visual.advice.some(a=>a.includes('连续空带')))
+ assert.deepEqual(sparse.visual.issues,[])
+ const [full]=layout(JSON.stringify(doc('handoff')))
+ assert.ok(full.visual.space.coveragePct>sparse.visual.space.coveragePct)
+ assert.equal(full.visual.advice.some(a=>a.includes('连续空带')),false)
+})
+
+test('callouts track the fitted image and remain grouped in PowerPoint',async()=>{
+ const {cases,documentFor}=await import('./examples/gallery/index.mjs')
+ const docs=['locate','assembly','pipeline'].map(id=>structuredClone(documentFor(cases.find(c=>c.id===id))))
+ const slides=docs.map(d=>layout(JSON.stringify(d))[0])
+ assert.deepEqual(slides[0].visual.figureBox,slides[1].visual.figureBox)
+ const [x,y,w,h]=slides[0].visual.figureBox
+ const pin=slides[0].visual.callouts[0]
+ assert.equal(pin.x,x+w*59/100)
+ assert.equal(pin.y,y+h*10/100)
+ assert.equal(slides[2].items.filter(a=>a.kind==='rightArrow').length,2)
+ const zip=await JSZip.loadAsync(await render(slides))
+ const xml=await zip.file('ppt/slides/slide1.xml')!.async('string')
+ assert.equal(xml.match(/<p:grpSp>/g)?.length,3)
+ assert.ok(xml.includes('引线0-定位'))
+ const tree=docs[0].pages[0].tree
+ for(const bad of [[[1,2]],[[1,20],[3,10],[1,50]],[[1,5],[4,6],[0,80]],[[101,0],[10,50],[10,70]]]){
+  tree.callouts=bad
+  assert.throws(()=>layout(JSON.stringify(docs[0])),/callouts/)
+ }
+ docs[2].pages[0].tree.children[1].connect='unknown'
+ assert.throws(()=>layout(JSON.stringify(docs[2])),/connect/)
+})
+
+test('roadmap preserves shared nodes and each unique link',async()=>{
+ const {cases,documentFor}=await import('./examples/gallery/index.mjs')
+ const doc=structuredClone(documentFor(cases.find(c=>c.id==='roadmap')))
+ const [page]=layout(JSON.stringify(doc))
+ assert.equal(page.items.filter(a=>a.id.startsWith('路径内容0_')).length,2)
+ assert.equal(page.items.filter(a=>a.id.startsWith('路径连接')).length,12)
+ doc.pages[0].table[2][1]=doc.pages[0].table[1][1]
+ assert.equal(layout(JSON.stringify(doc))[0].items.filter(a=>a.id.startsWith('路径连接')).length,11)
+})
+
+test('tracks use a common time scale and reject unsupported spans',async()=>{
+ const {cases,documentFor}=await import('./examples/gallery/index.mjs')
+ const doc=structuredClone(documentFor(cases.find(c=>c.id==='tracks')))
+ const [page]=layout(JSON.stringify(doc))
+ const bars=page.backdrop.filter(a=>a.id.startsWith('时间条'))
+ assert.equal(bars.length,5)
+ assert.ok(Math.abs(bars[0].w-2*bars[3].w)<0.001)
+ assert.ok(Math.abs(bars[1].x+bars[1].w-bars[3].x)<0.001)
+ for(const value of ['-1','0','约三周','0.1']){
+  doc.pages[0].table[1][2]=value
+  assert.throws(()=>layout(JSON.stringify(doc)),/tracks/)
+ }
+})
+
+test('zoom exports two genuine crops of the same source with corresponding boxes',async()=>{
+ const {cases,documentFor}=await import('./examples/gallery/index.mjs')
+ const doc=structuredClone(documentFor(cases.find(c=>c.id==='zoom')))
+ const slides=layout(JSON.stringify(doc))
+ const slide=slides[0]
+ const [orig]=slide.items.filter(a=>a.kind==='image')
+ const details=slide.items.filter(a=>a.kind==='detail')
+ assert.equal(details.length,2)
+ const zip=await JSZip.loadAsync(await render(slides))
+ const xml=await zip.file('ppt/slides/slide1.xml')!.async('string')
+ assert.equal(xml.match(/<p:pic>/g)?.length,3)
+ assert.ok(xml.includes('<a:srcRect l="38000" t="19000" r="40000" b="67000"/>'))
+ for(const [i,d] of details.entries()){
+  assert.equal(d.data,orig.data)
+  const b=slide.items.find(a=>a.id==='引线'+i+'-选区')!
+  assert.ok(d.w>b.w&&Math.abs(d.w/d.h-b.w/b.h)<.001)
+ }
+ for(const bad of [[70,10,50,30],[-3,10,20,20],[10,50,20,25],[0,2,2,8]]){
+  doc.pages[0].tree.zoom[0]=bad
+  assert.throws(()=>layout(JSON.stringify(doc)),/zoom/)
+ }
+})
+
+test('evidence planning precedes copy and compares later geometry without forcing a template',async()=>{
+ const {reviewPlan,selectionGuide}=await import('./examples/gallery/plan.mjs')
+ const {cases}=await import('./examples/gallery/index.mjs')
+ assert.deepEqual(selectionGuide.map(x=>x.id),cases.map(x=>x.id))
+ const page={source:'p.1',question:'哪个阶段可以并行',evidence:'两段有起止周数',relation:'并行区间',choice:'tracks',reason:'共用一条时间轴'}
+ const plan={pages:[page]}
+ assert.throws(()=>reviewPlan(plan,2),/2/)
+ assert.throws(()=>reviewPlan({pages:[{...page,sections:[]}]}),/正文/)
+ assert.throws(()=>reviewPlan({pages:[{...page,choice:'zoom'}]}),/原图/)
+ assert.throws(()=>reviewPlan({pages:[{...page,choice:'unknown'}]}),/未知案例/)
+ assert.deepEqual(reviewPlan(plan,1).pages[0].candidates,['tracks'])
+ const draft=cases.find(x=>x.id==='tracks').page
+ assert.equal(reviewPlan(plan,1,[draft]).pages[0].advice.length,0)
+ assert.equal(reviewPlan(plan,1,[{layout:'cards'}]).pages[0].advice.length,1)
+ assert.equal(reviewPlan({pages:[{...page,choice:'custom'}]},1).selected.length,0)
+ assert.throws(()=>reviewPlan(plan,1,[]),/页数不同/)
+})
+
+test('evidence-only recommendations return complete deduplicated examples before decisions',async()=>{
+ const {recommendCases,chooseCases}=await import('./examples/gallery/plan.mjs')
+ const base={source:'PDF p.1',question:'哪几处不同',evidence:'观察两个亮斑',relation:'对照局部细节',figure:'fig1'}
+ const packet=recommendCases({pages:[base,base]},[{text:'two marked regions'}],2)
+ assert.equal(packet.pages[0].candidates[0].id,'zoom')
+ assert.equal(packet.examples.filter(c=>c.id==='zoom').length,1)
+ assert.ok(packet.examples[0].page.sections.length)
+ assert.throws(()=>recommendCases({pages:[{...base,choice:'custom'}]}),/提前/)
+ assert.throws(()=>recommendCases({pages:[base]},[{}],2),/页数/)
+ const d={choice:'custom',reason:'按两组实测值做表格',advantage:'并排读数比放大模糊区域更可靠'}
+ assert.throws(()=>chooseCases(packet,{pages:[d,d]}),/reject.zoom/)
+ const reject=Object.fromEntries(packet.pages[1].candidates.map(c=>[c.id,'图像分辨率不足以确定局部位置']))
+ assert.throws(()=>chooseCases(packet,{pages:[{...d,reject,advantage:''},d]}),/advantage/)
+ const plan=chooseCases(packet,{pages:[{choice:'zoom',reason:'左右对应两组可见亮斑'},{...d,reject}]})
+ assert.deepEqual(plan.pages.map(p=>p.choice),['zoom','custom'])
+ assert.equal(plan.pages[0].source,base.source)
+ assert.throws(()=>chooseCases(packet,{pages:[{...d,choice:'riskmap'},d]}),/候选/)
+})
+test('material ranking distinguishes parallel evidence, true intervals and causal paths',async()=>{
+ const {recommendCases}=await import('./examples/gallery/plan.mjs')
+ const run=(relation,evidence,figure)=>recommendCases({pages:[{question:'核对不同任务',source:'p.1',relation,evidence,...figure?{figure}:{}}]},[{text:'panels marked with triangles'}]).pages[0].candidates.map(c=>c.id)
+ assert.ok(run('起止区间','并行任务 0–4 周、2–6 周').includes('tracks'))
+ assert.ok(!run('仪器并行','两种工作模式').includes('tracks'))
+ assert.ok(run('异常表现 → 根因 → 处置','多条验证路径').includes('roadmap'))
+ assert.ok(run('图像对照','标记点','f').includes('zoom'))
+ assert.ok(!run('图像对照','局部细节').includes('zoom'))
+})
+
+test('whole draft sees repeated motifs across batches, ratios and references',async()=>{
+ const {reviewDeck}=await import('./examples/gallery/plan.mjs')
+ const pages=Array.from({length:20},(_,i)=>({tree:{type:'row',ratio:[40+i,60-i],children:['figure:1','card:'+(i%3+1)]}}))
+ const r=reviewDeck(pages)
+ assert.equal(r.distinct,1)
+ assert.equal(r.issues[0].revise.length,16)
+ assert.ok(r.advice.length)
+ assert.equal(reviewDeck(pages.slice(0,2)).ok,true)
+ assert.equal(reviewDeck(pages.slice(0,3)).ok,false)
+})
+test('partial notes preserve their original section index and skip blank coordinates',async()=>{
+ const {cases,documentFor}=await import('./examples/gallery/index.mjs')
+ for(const id of ['zoom','locate']){
+  const doc=structuredClone(documentFor(cases.find(c=>c.id===id)))
+  const t=doc.pages[0].tree,pts=t.zoom||t.callouts
+  pts[0]=null
+  const slide=layout(JSON.stringify(doc))[0]
+  assert.equal(slide.visual.callouts[0].section,2)
+  assert.equal(slide.items.filter(x=>x.kind==='detail').length,id==='zoom'?1:0)
+  await render([slide])
+  pts.fill(null)
+  assert.throws(()=>layout(JSON.stringify(doc)),/有效定位/)
+ }
+})
+
+test('design atlas separates inspiration from executable cases',async()=>{
+ const {designs,recommendCases,chooseCases}=await import('./examples/gallery/plan.mjs')
+ assert.equal(new Set(designs().map(c=>c.id)).size,100)
+ assert.equal(designs().filter(c=>c.example).length,16)
+ const evidence={source:'PDF p.1',question:'哪处温差最大',relation:'热平衡试验',evidence:'电子盒比预测高 4 ℃',figure:'a'}
+ const packet=recommendCases({pages:[evidence]})
+ assert.ok(packet.pages[0].inspiration.length)
+ assert.ok(packet.examples.some(c=>c.id==='T15'))
+ assert.equal(chooseCases(packet,{pages:[{choice:'T15',reason:'温度图和三处读数分别对照'}]}).pages[0].choice,'T15')
+ assert.ok(!recommendCases({pages:[{...evidence,figure:undefined}].map(({figure,...rest})=>rest)}).examples.some(c=>c.id==='T15'))
+})
+test('native grouped chart and table share the same source',async()=>{
+ const page={title:'复测误差',layout:'compose',summary:'乙组改善较多。',sections:[{heading:'复测',points:['两组使用相同测试窗口。']}],
+  tree:{type:'row',children:['plot',{type:'column',children:['table','text:1']}],bands:true},
+  table:[['误差（%）','首测','复测'],['甲',3,2],['乙',5,1]]}
+ const run=()=>layout(JSON.stringify({version:'0.7.3',pages:[page]}))
+ const zip=await JSZip.loadAsync(await render(run()))
+ const slide=await zip.file('ppt/slides/slide1.xml').async('string')
+ assert.match(slide,/<a:tbl>/);assert.match(slide,/<c:chart /)
+ const chart=await zip.file(/^ppt\/charts\/chart\d+\.xml$/)[0].async('string')
+ assert.match(chart,/<c:v>5<\/c:v>/);assert.doesNotMatch(chart,/Axis Title/)
+ page.table[1][1]='3%'
+ assert.throws(run,/非负数/)
+})
+test('native crops retain source and reject invalid rectangles',async()=>{
+ const {designs}=await import('./examples/gallery/plan.mjs')
+ const p=designs('T06')[0].example
+ const png='data:image/png;base64,'+Buffer.from([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,6,136,0,0,3,173,8,2,0]).toString('base64')
+ const d={version:'0.7.3',pages:[structuredClone(p)],assets:{T06:png}}
+ const out=layout(JSON.stringify(d))[0]
+ assert.equal(out.items.filter(a=>a.kind==='detail'&&a.data===png).length,5)
+ d.pages[0].tree.crops[1]=[80,80,30,10]
+ assert.throws(()=>layout(JSON.stringify(d)),/crops/)
+})
+test('search repairs a narrow panel without modifying input or content',async()=>{
+ const {fitResponse}=await import('./tools/fit.mjs')
+ const doc={version:'0.7.3',pages:[{title:'压力变化',layout:'compose',summary:'同一工况记录两轮读数。',sections:[{heading:'甲组',points:['记录第一轮压力。']},{heading:'乙组',points:['记录第二轮压力。']}],tree:{type:'row',ratio:[1,9],children:['text:1','text:2']}}]}
+ const before=structuredClone(doc),r=fitResponse(doc)
+ assert.equal(r.ok,true);assert.equal(r.pages[0].changed,true)
+ assert.deepEqual(doc,before)
+ r.result.pages[0].tree.ratio=[1,9]
+ assert.deepEqual(r.result,doc)
+})
+
+test('plan review distinguishes local image evidence from unregistered samples',async()=>{
+ const {reviewPlan,recommendCases,reviewDeck}=await import('./examples/gallery/plan.mjs')
+ const evidence={source:'p.5',question:'比较位移',relation:'对角方向和光轴',figure:'pic',evidence:'箭长只用于定性判读'}
+ assert.ok(recommendCases({pages:[evidence]}).pages[0].candidates.some(c=>c.id==='T22'))
+ const draft={figures:[{id:'pic'}],title:'对角位移较大',sections:[{heading:'适用边界'}]}
+ const check=(text,choice)=>reviewPlan({pages:[{...evidence,evidence:text,choice,reason:'试验说明与总图并排'}]},1,[draft]).pages[0].advice.join()
+ assert.match(check(evidence.evidence,'T22'),/定性细节/)
+ assert.match(check('三区与像素无已知坐标映射','E20'),/不按样本编号裁图/)
+ assert.doesNotMatch(check('三区与像素无已知坐标映射','E20'),/insets/)
+ assert.match(reviewDeck(Array(5).fill(draft)).advice.join(),/适用边界.*重复 5 页/)
+})
+test('plan-aware fit retains content and adds a chart only for compatible tables',async()=>{
+ const {fitResponse}=await import('./tools/fit.mjs')
+ const {compatibleSeries}=await import('./examples/gallery/plan.mjs')
+ assert.equal(compatibleSeries([['光照（h）','结果'],['A','达标'],['B','未达标']]),false)
+ assert.equal(compatibleSeries([['时间（s）','温度（℃）'],['A',3],['B',2]]),false)
+ const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aWQAAAAASUVORK5CYII='
+ const page={layout:'compose',title:'测点温度',source:'p.1',summary:'同一窗口比较两组温度。',
+ figures:[{id:'a',caption:'测点位置'}],sections:[{heading:'测温范围',points:['以三个节点为准。']}],
+ table:[['温度（℃）','预测','实测'],['甲',10,15],['乙',20,22],['丙',23,25]],
+ tree:{type:'row',ratio:[43,57],children:[{type:'column',children:['figure:1','text:1']},'table']}}
+ const plan={pages:[{source:'p.1',question:'温差',relation:'热平衡',figure:'a',evidence:'测点',reason:'表图联合',choice:'T15'}]}
+ const doc={version:'0.7.3',pages:[page]},pack={figures:[{id:'a',data:png}]}
+ assert.equal(fitResponse(doc,pack).pages[0].after.addedPlot,false)
+ const run=fitResponse(doc,pack,plan)
+ assert.ok(run.pages[0].after.addedPlot)
+ assert.deepEqual({...run.result.pages[0],tree:page.tree},page)
+ assert.match(JSON.stringify(run.result.pages[0].tree),/"table"/)
+ plan.pages[0].source='p.2'
+ assert.throws(()=>fitResponse(doc,pack,plan),/来源/)
+})
+test('independent detail windows crop the source without binding text sections',async()=>{
+ const data='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aWQAAAAASUVORK5CYII='
+ const tree={type:'row',ratio:[60,40],children:['figure:1','text:1'],insets:[{rect:[2,4,16,16],label:'左上'},{rect:[75,75,16,16],label:'右下'}]}
+ const doc={version:'0.7.3',assets:{img:data},pages:[{layout:'compose',title:'局部差异',summary:'同一底图检查两处。',sections:[{heading:'现象',points:['核对可见区域。']}],figures:[{id:'img',caption:'原始阵列'}],tree}]}
+ const run=()=>layout(JSON.stringify(doc))
+ assert.equal(run()[0].items.filter(a=>a.kind==='detail').length,2)
+ const zip=await JSZip.loadAsync(await render(run()))
+ const xml=await zip.file('ppt/slides/slide1.xml').async('string')
+ assert.equal(xml.match(/<a:srcRect /g)?.length,2)
+ tree.insets[1].rect=[10,10,15,15]
+ assert.throws(run,/相互覆盖/)
+ tree.insets[1].rect=[90,90,15,15]
+ assert.throws(run,/insets/)
+})
+
+import {plateCandidates} from './extract.ts'
+test('long numbered caption and separate columns of joined panels',()=>{
+ const cap=(x,str)=>({str,transform:[1,0,0,1,x,75],width:200})
+ const left=cap(10,'Fig. 2: A full width caption which runs well past forty chars')
+ const right=cap(220,'Fig. 3: Another test')
+ const pictures=[10,220].flatMap(x=>[10,112].map(top=>({id:x+'_'+top,box:{x,top,w:200,h:100}})))
+ const plates=plateCandidates(pictures,[left,right],300,3)
+ assert.deepEqual(plates.map(f=>f.parts),[['10_112','10_10'],['220_112','220_10']])
+ assert.match(plates[0].caption,/^Fig\. 2: .*…$/)
+ assert.equal(plateCandidates(pictures,[cap(10,'Figure 2 shows something.')],300,3).length,0)
+ assert.equal(plateCandidates(pictures,[left,{...cap(10,'text'),transform:[1,0,0,1,10,189]}],300,3).length,0)
+})
+test('guide keeps source bytes separate and rejects missing IDs',async t=>{
+ const {guide}=await import('./tools/guide.mjs')
+ const {PNG}=await import('pngjs')
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'图窗 '))
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+ const file=path.join(dir,'input.json'),out=path.join(dir,'guide')
+ const bytes=PNG.sync.write(new PNG({width:180,height:120}))
+ fs.writeFileSync(file,JSON.stringify({figures:[{id:'../demo',data:'data:image/png;base64,'+bytes.toString('base64')}]}))
+ await assert.rejects(guide(file,out,'invalid'),/图号/)
+ await guide(file,out)
+ assert.deepEqual(fs.readFileSync(path.join(out,'001.png')),bytes)
+ assert.equal(PNG.sync.read(fs.readFileSync(path.join(out,'001-grid.png'))).width,620)
+ await assert.rejects(guide(file,out),/EEXIST/)
+})
+
+test('image options require explicit confirmation across PDF page lists',async()=>{
+ const {recommendCases,chooseCases,reviewPlan}=await import('./examples/gallery/plan.mjs')
+ const page={source:'PDF p.1, 3–4，6',question:'观察什么',relation:'局部细节',evidence:'目标的局部细节'}
+ const docs=Array.from({length:6},()=>({text:''}))
+ docs[5].pictures=[{id:'p6_1',caption:'局部'}]
+ const packet=recommendCases({pages:[page]},docs)
+ assert.deepEqual(packet.pages[0].materialPages,[1,3,4,6])
+ assert.ok(packet.pages[0].candidates.some(c=>c.id==='zoom'&&c.requiresFigure))
+ const pick={choice:'zoom',reason:'查看两个明确的局部特征'}
+ assert.throws(()=>chooseCases(packet,{pages:[pick]}),/先看原图/)
+ assert.throws(()=>chooseCases(packet,{pages:[{...pick,figure:'p2_1'}]}),/核实图号/)
+ const plan=chooseCases(packet,{pages:[{...pick,figure:'p6_1'}]})
+ assert.equal(plan.pages[0].figure,'p6_1')
+ const draft={source:'PDF p.1, 4',figures:[{id:'p6_1'}]}
+ assert.ok(reviewPlan(plan,1,[draft]).pages[0].advice.some(s=>s.includes('原图页')))
+ assert.throws(()=>recommendCases({pages:[{...page,source:'p.1, 8'}]},docs),/页码/)
+})
+
+test('numeric comparison works without a figure and guards planned data',async()=>{
+ const {recommendCases,chooseCases}=await import('./examples/gallery/plan.mjs')
+ const {fitResponse}=await import('./tools/fit.mjs')
+ const packet=recommendCases({pages:[{question:'两种负载耗时如何变化',source:'p.1',relation:'不同负载对照',evidence:'甲组12和28毫秒，乙组14和37毫秒'}]})
+ const {page}=packet.examples.find(c=>c.id==='series')
+ const plan=chooseCases(packet,{pages:[{choice:'series',reason:'同量纲时间按负载分别对比',series:page.table}]})
+ const doc={version:'0.7.3',pages:[{...structuredClone(page),source:'p.1'}]}
+ const measured=layout(JSON.stringify(doc))
+ assert.ok(measured[0].items.some(a=>a.kind==='columns'))
+ assert.ok(fitResponse(doc,undefined,plan).ok)
+ doc.pages[0].table[1][1]=30
+ assert.throws(()=>fitResponse(doc,undefined,plan),/原值/)
+})
+test('fit uses verified windows only on their planned source',async()=>{
+ const {fitResponse}=await import('./tools/fit.mjs')
+ const data='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aWQAAAAASUVORK5CYII='
+ const doc={version:'0.7.3',pages:[{layout:'compose',source:'p.2',title:'图内细节',summary:'比较左右两处。',sections:[{heading:'现象',points:['核对两处可见区域。']}],figures:[{id:'a',caption:'原始阵列'}],tree:{type:'row',ratio:[60,40],children:['figure:1','text:1']}}]}
+ const insets=[{rect:[5,5,18,18],label:'左上'},{rect:[72,72,18,18],label:'右下'}]
+ const plan={pages:[{choice:'zoom',question:'哪里不同',relation:'局部细节',reason:'查看两角',evidence:'两角',source:'p.2',figure:'a',insets}]}
+ const pack={figures:[{id:'a',data}]}
+ const trial=fitResponse(doc,pack,plan)
+ assert.ok(trial.pages[0].after.addedInsets)
+ assert.deepEqual(trial.result.pages[0].tree.insets,insets)
+ assert.equal(doc.pages[0].tree.insets,undefined)
+ plan.pages[0].figure='b'
+ assert.throws(()=>fitResponse(doc,pack,plan),/来源/)
+})
+
+test('proof compares native charts and requires an explicit visual choice',async()=>{
+ const {alternatives,selectPages}=await import('./tools/proof.mjs')
+ const {createHash}=await import('node:crypto')
+ const p={title:'循环时长',summary:'两组在相同条件下测量。',layout:'compose',
+  sections:[{heading:'条件',points:['在相同温度下测试。']}],
+  table:[['耗时（秒）','实测'],['甲',22],['乙',35]],tree:{type:'row',children:['table','text:1']}}
+ const doc={version:'0.7.3',theme:'blue',pages:[p],assets:{}}
+ const options=alternatives(doc,0).map(({tree},j)=>({tree,id:'ABCD'[j]}))
+ const graph=options.find(o=>JSON.stringify(o.tree)?.includes('"plot"'))
+ assert.ok(graph)
+ const m={source:createHash('sha256').update(JSON.stringify(doc)).digest('hex'),pages:[{page:1,options}]}
+ assert.throws(()=>selectPages(doc,m,{}),/看图/)
+ const picks={1:{pick:graph.id,reason:'比较分类柱高与原始读数'}}
+ const result=selectPages(doc,m,picks)
+ assert.deepEqual(result.pages[0].table,p.table)
+ assert.deepEqual(result.pages[0].tree,graph.tree)
+ assert.notEqual(result.pages[0].tree,p.tree)
+ assert.throws(()=>selectPages({...doc,theme:'classic'},m,picks),/源稿/)
+})
+test('proof does not flatten ordered processes',async()=>{
+ const {alternatives}=await import('./tools/proof.mjs')
+ const p={title:'处理顺序',summary:'先采集再校验。',layout:'compose',
+ sections:[{heading:'采集',points:['记录原始读数。']},{heading:'校验',points:['检查采集结果。']}],
+ tree:{type:'row',connect:'arrow',children:['card:1','card:2']}}
+ assert.equal(alternatives({version:'0.7.3',pages:[p],assets:{}},0).length,1)
+})
+
+test('all engineering references have one reading guide, six drawings export as editable shapes',async()=>{
+ const {families}=await import('./examples/gallery/families.mjs')
+ const {ids,sample}=await import('./examples/gallery/drawings.mjs')
+ const {designs,chooseCases,recommendCases}=await import('./examples/gallery/plan.mjs')
+ const refs=families.flatMap(f=>f.ids)
+ assert.equal(refs.length,100)
+ assert.deepEqual(refs.sort(),designs().map(x=>x.id).sort())
+ const raw=JSON.stringify({version:'0.7.3',theme:'blue',pages:ids.map(sample)})
+ const pages=layout(raw)
+ assert.equal(pages.length,6)
+ assert.ok(pages.every(p=>p.items.some(i=>i.kind==='drawing')&&!p.visual.issues.length))
+ const z=await JSZip.loadAsync(await render(pages))
+ for(let i=1;i<=6;i++){
+  const xml=await z.file('ppt/slides/slide'+i+'.xml').async('string')
+  assert.ok(xml.includes('工程图0_'))
+  assert.doesNotMatch(xml,/<p:pic>/)
+  assert.ok((xml.match(/<p:sp>/g)||[]).length>=20)
+ }
+ const packet=recommendCases({pages:[{source:'p.1',question:'负载',evidence:'整机四路供电',relation:'母线与支路'}]})
+ const plan=chooseCases(packet,{pages:[{choice:'S31',reason:'母线与支路形成两层分配'}]})
+ assert.equal(plan.pages[0].choice,'S31')
+ assert.equal(readFixture('references/components.md'),componentManual())
+})
+test('drawing bounds and typed marks are enforced before rendering',async()=>{
+ const {drawingParts}=await import('./web/protocol.js')
+ const {pen,trace,matrix}=await import('./examples/gallery/pen.mjs')
+ const p=pen(500,300)
+ const run=()=>drawingParts(p.d)
+ p.label(100,100,'文字',15)
+ p.label(102,102,'碰撞',15)
+ assert.throws(run,/相撞/)
+ p.d.marks.pop()
+ p.arrow([[30,10],[510,10]])
+ assert.throws(run,/图内点列/)
+ p.d.marks.pop()
+ p.box(1,2,20,30,'red')
+ assert.throws(run,/RGB/)
+ assert.throws(()=>trace(p,[30,20,300,100],[1,2],[['125697',[1,9]]],[0,2]),/范围/)
+ assert.throws(()=>matrix(p,[0,0,50,50],[[1,null]],[0,2],['123456']),/越界/)
+ const example=readFixture('references/drawing.md').match(/```json\n([\s\S]*?)\n```/)[1]
+ assert.equal(layout(example).length,1)
+ const page=JSON.parse(example)
+ page.pages[0].tree.children=['art:2','text:1']
+ assert.throws(()=>layout(JSON.stringify(page)),/编号/)
+})
+
+test('work examples support recommendation, selection and native export',async()=>{
+ const {designs,recommendCases,chooseCases,reviewPlan}=await import('./examples/gallery/plan.mjs')
+ const {shiftMap}=await import('./examples/gallery/work.mjs')
+ const work=designs('工作汇报')
+ assert.equal(work.length,10)
+ assert.equal(designs('工作总结').length,2)
+ const evidence={pages:work.map(c=>({source:'教学记录',question:c.route,evidence:c.example.summary,relation:c.name}))}
+ const packet=recommendCases(evidence)
+ for(const [i,c] of work.entries()){
+  assert.equal(designs(c.id)[0].example.title,c.example.title)
+  assert.ok(packet.pages[i].candidates.some(v=>v.id===c.id),c.id)
+  assert.ok(packet.examples.some(v=>v.id===c.id))
+ }
+ const plan=chooseCases(packet,{pages:work.map(c=>({choice:c.id,reason:c.guide.draw}))})
+ assert.ok(reviewPlan(plan).ok)
+ const pages=layout(JSON.stringify({version:'0.7.3',theme:'blue',pages:work.map(c=>c.example)}))
+ assert.ok(pages.every(p=>p.items.some(i=>i.kind==='drawing')&&!p.visual.issues.length))
+ const z=await JSZip.loadAsync(await render(pages))
+ for(let i=1;i<=10;i++){
+  const xml=await z.file('ppt/slides/slide'+i+'.xml').async('string')
+  assert.match(xml,/<a:tbl>/)
+  assert.match(xml,/工程图0_/)
+  assert.doesNotMatch(xml,/<p:pic>/)
+ }
+ assert.throws(()=>shiftMap(['甲','乙'],[[1,null],[2,2]],2),/非负整数/)
+ assert.throws(()=>shiftMap(['甲','乙'],[[1],[2,2]],2),/非负整数/)
+})
+
+test('two-line report text wraps at a clause without losing emphasis or content',async()=>{
+ const {W01}=await import('./examples/gallery/work.mjs')
+ const page=W01()
+ page.sections[0].points[0]='现场组先确认**停机窗口**，平台组保留上轮数据快照。'
+ const [p]=layout(JSON.stringify({version:'0.7.3',theme:'blue',pages:[page]}))
+ const item=p.items.find(a=>a.id==='正文0')!
+ assert.equal(item.text,'现场组先确认停机窗口，\n平台组保留上轮数据快照。')
+ assert.equal(item.runs!.length,2)
+ assert.equal(item.runs![0].filter(r=>r.strong).map(r=>r.text).join(''),'停机窗口')
+})
+
+test('work drawings align to neighboring table tops and respect manual opt-out',async()=>{
+ const {workCases,W02}=await import('./examples/gallery/work.mjs')
+ const place=(pages:any[])=>layout(JSON.stringify({version:'0.7.3',theme:'blue',pages}))
+ const pages=place(workCases.map(c=>c.page))
+ for(const n of [1,2,3,5,6,8,10]){
+  const p=pages[n-1],art=p.items.find(a=>a.kind==='drawing')!,table=p.items.find(a=>a.kind==='table')!
+  assert.equal(art.y,table.y,'W'+n)
+  assert.ok(art.x+art.w<=table.x||table.x+table.w<=art.x)
+ }
+ const manual=W02()
+ manual.tree.align=false
+ const [p]=place([manual])
+ const art=p.items.find(a=>a.kind==='drawing')!,table=p.items.find(a=>a.kind==='table')!
+ assert.ok(art.y-table.y>15)
+ assert.equal(art.h,pages[1].items.find(a=>a.kind==='drawing')!.h)
+})
+
+test('work evidence keeps exact image references, separate crops and explicit no-image variants',async()=>{
+ const {workEvidence}=await import('./examples/gallery/work.mjs')
+ const {imageExamples,imageDemo}=await import('./examples/gallery/work-images.mjs')
+ const {recommendCases,chooseCases,reviewPlan}=await import('./examples/gallery/plan.mjs')
+ const {normalizeResponse}=await import('./tools/response.mjs')
+ const sample=imageDemo()
+ const pages=layout(JSON.stringify(sample))
+ assert.deepEqual(pages.map(p=>p.items.filter(a=>a.kind==='image'||a.kind==='detail').length),[1,0,2,0])
+ assert.ok(pages.every(p=>!p.visual.issues.length))
+ const zip=await JSZip.loadAsync(await render(pages))
+ const xml=await zip.file('ppt/slides/slide3.xml').async('string')
+ assert.equal(xml.match(/<a:srcRect /g)?.length,2)
+ assert.match(xml,/l="28800"/)
+ assert.match(xml,/l="54250"/)
+ for(const n of [2,4])assert.doesNotMatch(await zip.file('ppt/slides/slide'+n+'.xml').async('string'),/<p:pic>/)
+ const wrong=imageExamples()
+ wrong[0].figures[0].id='missing-camera'
+ const pack={figures:Object.entries(sample.assets).map(([id,data])=>({id,data}))}
+ assert.throws(()=>normalizeResponse(JSON.stringify({version:'0.7.3',theme:'blue',pages:wrong}),pack,4),/缺少原图 missing-camera/)
+ const {title,summary,source,sections,table}=sample.pages[2]
+ const f={id:'chain',caption:'同一原图'}
+ assert.throws(()=>workEvidence('W04',{title,summary,source,sections,table},[f,f]),/不同的已核实区域/)
+ const evidence={pages:[{source,question:'改造前后有何变化',evidence:summary,relation:'流程改造',figure:'chain'}]}
+ const packet=recommendCases(evidence)
+ const candidate=packet.pages[0].candidates.find(c=>c.id==='W04')
+ assert.deepEqual(candidate.variants.map(v=>v.count),[0,1,2])
+ const plan=chooseCases(packet,{pages:[{choice:'W04',reason:'对齐两次采样与表格对照'}]})
+ const notes=reviewPlan(plan,1,[sample.pages[2]]).pages[0].advice
+ assert.ok(!notes.some(t=>t.includes('与计划结构有变化')))
+ assert.ok(reviewPlan(plan,1,[sample.pages[3]]).pages[0].advice.some(t=>t.includes('计划原图未在本页使用')))
+})
+
+test('monthly reporting derives claims and draws no segment across missing months',async()=>{
+ const {monthlyDowntime}=await import('./examples/gallery/work.mjs')
+ const source='模拟月报'
+ const month=(hours:number[],months=hours.map((_,i)=>i+1))=>monthlyDowntime({months,hours,source})
+ const increase=month([1.15,9.7])
+ assert.equal(increase.source,source)
+ assert.match(increase.title,/高于/)
+ assert.match(increase.summary,/增加8\.55 小时/)
+ assert.match(month([11,5]).title,/低于/)
+ assert.match(month([0,0,0]).title,/已记录月份/)
+ const gap=month([10,20,15,10],[1,2,5,6])
+ assert.match(gap.title,/首末月/)
+ const marks=gap.tree.drawings[0].marks
+ assert.equal(marks.filter(m=>m[0]==='line'&&m[3]===2.6).length,2)
+ assert.equal(marks.filter(m=>m[0]==='label'&&m[3]==='上月缺测').length,1)
+ assert.deepEqual(gap.table.slice(1),[[1,10],[2,20],[5,15],[6,10]])
+ assert.throws(()=>month([2,3],[4,4]),/递增/)
+ assert.throws(()=>month([2,NaN]),/非负/)
+ assert.throws(()=>month([2,-1]),/非负/)
+})
+test('budget comparisons respect ties, coincident measurements, failure and boundary values',async()=>{
+ const {acquisitionOptions}=await import('./examples/gallery/work.mjs')
+ const source='模拟评审'
+ const opts=[['甲',10,2,true],['乙',10,2,false],['丙',12,3,true]]
+ const choose=(budget:number,options=opts)=>acquisitionOptions({source,budget,options})
+ assert.match(choose(9).title,/暂无/)
+ assert.match(choose(10).title,/甲满足/)
+ assert.match(choose(12).title,/2 个方案/)
+ assert.equal(choose(12).table[2][3],'否')
+ assert.match(JSON.stringify(choose(12).tree.drawings),/成本与周期分列/)
+ assert.match(JSON.stringify(choose(12).sections),/保留全部/)
+ assert.throws(()=>choose(10,[['甲',1,2,'否'],['乙',2,3,true]]),/布尔值/)
+ assert.throws(()=>choose(10,[opts[0],opts[0]]),/不同方案/)
+ const pages=[0,.01,1,10,100,9999].map(n=>choose(n,[['甲',0,n,true],['乙',n,n,false]]))
+ const results=layout(JSON.stringify({version:'0.7.3',theme:'blue',pages}))
+ assert.equal(results.length,6)
+ assert.ok(results.every(p=>!p.visual.issues.length))
+})
+
+test('work-draft CLI uses the handbook JSON and rejects stale fields without writing',async()=>{
+ const example=readFixture('references/work.md').match(/~~~json\n([\s\S]*?)\n~~~/)![1]
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'work-draft-'))
+ const data=path.join(dir,'data.json'),out=path.join(dir,'pages.json')
+ const run=()=>spawnSync(process.execPath,['agent.ts','work-draft',data,'--out',out],{encoding:'utf8'})
+ const input=JSON.parse(example)
+ fs.writeFileSync(data,JSON.stringify({pages:[{...input.pages[2],decision:'旧版周二说明'}]}))
+ const wrong=run()
+ assert.notEqual(wrong.status,0)
+ assert.match(wrong.stdout+wrong.stderr,/未知字段 decision/)
+ assert.ok(!fs.existsSync(out))
+ fs.writeFileSync(data,example)
+ assert.equal(run().status,0)
+ const result=fs.readFileSync(out,'utf8')
+ assert.equal(layout(result).length,3)
+ assert.notEqual(run().status,0)
+ assert.equal(fs.readFileSync(out,'utf8'),result)
+})
+test('project dates, closure counts and overnight gaps stay tied to the input',async()=>{
+ const {workGuide,workDraft}=await import('./examples/gallery/work-draft.mjs')
+ const pages=workGuide().map(r=>r.example)
+ const [jobs,,,issues,duty]=pages
+ const build=(v:any)=>workDraft({pages:[v]}).pages[0]
+ assert.equal(layout(JSON.stringify(workDraft({pages}))).length,10)
+ assert.throws(()=>build({...jobs,jobs:[['甲',1,3,1,null],['乙',1,2,2,2]]}),/实际起止/)
+ assert.match(build({...jobs,jobs:[['甲',1,2,5,6],['乙',1,3,null,null]]}).summary,/最长延期 4 天/)
+ assert.throws(()=>build({...issues,total:17}),/清单长度/)
+ assert.throws(()=>build({...issues,pending:issues.pending.map(()=>issues.pending[0])}),/唯一编号/)
+ const empty=build({...issues,total:0,closed:0,pending:[]})
+ assert.match(empty.summary,/不计算关闭率/)
+ assert.doesNotMatch(JSON.stringify(empty),/100%|NaN|Infinity/)
+ assert.match(build({...issues,total:12,closed:12,pending:[]}).table[3][1],/100%/)
+ const open=build({...issues,total:10000,closed:9999,pending:issues.pending.slice(0,1)})
+ assert.doesNotMatch(JSON.stringify(open),/100%/)
+ const p=build({...duty,before:[5,5,5,5],after:[5,4,4,3]})
+ assert.match(p.summary,/1 人次/)
+ assert.match(p.sections[0].points[0],/周四/)
+ assert.doesNotMatch(JSON.stringify(p.sections),/周三/)
+ assert.throws(()=>build({...duty,days:['周一','周一','周三','周四']}),/2–7/)
+})
+
+test('library fixture transfers service metrics without borrowing manufacturing claims',async()=>{
+ const {workDraft}=await import('./examples/gallery/work-draft.mjs')
+ const {reviewDeck}=await import('./examples/gallery/plan.mjs')
+ const input=JSON.parse(readFixture('examples/gallery/library-report.json'))
+ const doc=workDraft(input)
+ const raw=JSON.stringify(doc)
+ assert.doesNotMatch(raw,/停机|车间|控制器|网关|故障率|到馆人次（人次）/)
+ assert.match(doc.pages[0].title,/6月到馆人次高于1月/)
+ assert.match(doc.pages[0].summary,/1380 人次/)
+ assert.match(doc.pages.at(-1).title,/7月15日夜间试开放/)
+ assert.ok(layout(raw).every(p=>!p.visual.issues.length))
+ const deck=reviewDeck(doc.pages)
+ assert.equal(deck.distinct,6)
+ assert.ok(deck.ok)
+ // W08 now has a full-width register below the drawing, unlike W01 with its side table.
+ const varied=reviewDeck([doc.pages[0],doc.pages[3],doc.pages[0],doc.pages[4]])
+ assert.ok(!varied.advice.some(t=>t.includes('镜像换边')))
+ const repeated=reviewDeck([doc.pages[0],doc.pages[2],doc.pages[0],doc.pages[4]])
+ assert.ok(repeated.advice.some(t=>t.includes('镜像换边')))
+ const [metric,flow,,,,plan]=input.pages
+ const one=(v:any)=>workDraft({pages:[v]})
+ assert.throws(()=>one({...metric,unit:'%'}),/百分点/)
+ assert.throws(()=>one({...flow,after:['取书']}),/真实步骤/)
+ for(const value of ['2026-02-30','2026-07-01','2025-01-01']){
+  const steps=structuredClone(plan.steps)
+  steps[1][0]=value
+  assert.throws(()=>one({...plan,steps}),/递增的有效日期/)
+ }
+})
+
+test('one mixed report keeps plan order, image IDs and equal crop sizes through ratio search',async()=>{
+ const {mixedExercise}=await import('./examples/gallery/work-mixed.mjs')
+ const {workDraft}=await import('./examples/gallery/work-draft.mjs')
+ const {recommendCases,chooseCases,reviewPlan}=await import('./examples/gallery/plan.mjs')
+ const {fitResponse,validatePlanPages}=await import('./tools/fit.mjs')
+ const {normalizeResponse}=await import('./tools/response.mjs')
+ const {input,evidence,choices,pack}=mixedExercise()
+ const plan=chooseCases(recommendCases(evidence),choices)
+ const doc=workDraft(input,plan)
+ assert.deepEqual(doc.pages[3],input.pages[3].page)
+ assert.equal(reviewPlan(plan,6,doc.pages).pages.flatMap(p=>p.advice).length,0)
+ assert.throws(()=>workDraft({pages:input.pages.slice(1)},plan),/页数/)
+ assert.throws(()=>workDraft({pages:input.pages.toReversed()},plan),/第 1 页/)
+ const changed=structuredClone(doc)
+ changed.pages[3].source='无关记录'
+ assert.throws(()=>validatePlanPages(changed,plan),/第 4 页/)
+ changed.pages[3].source=doc.pages[3].source
+ changed.pages[1].figures=[]
+ assert.throws(()=>validatePlanPages(changed,plan),/第 2 页/)
+ assert.throws(()=>normalizeResponse(JSON.stringify(doc),{figures:[]},6),/缺少原图 camera/)
+ const {ok,result}=fitResponse(doc,pack,plan)
+ assert.ok(ok)
+ assert.ok(!('assets' in result))
+ const pair=result.pages[2].tree.children[0]
+ assert.equal(pair.ratio[0],pair.ratio[1])
+ assert.deepEqual(result.pages[2].tree.crops,doc.pages[2].tree.crops)
+ const {docs}=normalizeResponse(JSON.stringify(result),pack,6)
+ const slides=layout(JSON.stringify(docs[0].value))
+ const pics=slides[2].items.filter(a=>a.kind==='detail')
+ assert.equal(pics.length,2)
+ assert.ok(Math.abs(pics[0].w-pics[1].w)<.01&&Math.abs(pics[0].y-pics[1].y)<.01)
+ assert.ok(slides.every(s=>!s.visual.issues.length))
+})
+
+test('layer directions come from each individual boundary and event logs never imply causality',async()=>{
+ const {workGuide,workDraft}=await import('./examples/gallery/work-draft.mjs')
+ const sample=id=>workGuide().find(r=>r.id===id).example
+ const one=v=>workDraft({pages:[v]}).pages[0]
+ const data=sample('W05')
+ const p=one({...data,links:[['down','up'],['line',null],[null,null]]})
+ const arrows=p.tree.drawings[0].marks.filter(m=>m[0]==='arrow')
+ assert.equal(arrows.length,2)
+ assert.ok(arrows[0][1][0][1]<arrows[0][1][1][1])
+ assert.ok(arrows[1][1][0][1]>arrows[1][1][1][1])
+ assert.deepEqual(p.table[2],['2 与 3','方向待核','未标注'])
+ assert.throws(()=>one({...data,links:[['up','up']]}),/相邻层/)
+ assert.throws(()=>one({...data,links:[['up','?'],['up','up'],['down','up']]}),/相邻层/)
+ const log=sample('W07')
+ const events=[['16:01:00','现场','扫码'],['16:01:00','后台','待核'],['16:02:00','后台','登记']]
+ const marks=one({...log,events}).tree.drawings[0].marks
+ assert.equal(marks.filter(m=>m[0]==='arrow').length,0)
+ const labels=marks.filter(m=>m[0]==='label'&&['扫码','待核','登记'].includes(m[3]))
+ assert.equal(labels.length,3)
+ assert.equal(labels[0][1],labels[1][1])
+ assert.notEqual(labels[0][2],labels[1][2])
+ assert.ok(labels[2][1]>labels[1][1])
+ assert.throws(()=>one({...log,events:events.toReversed()}),/时间顺序/)
+ assert.throws(()=>one({...log,events:[events[0],...events]}),/同一主体/)
+ assert.throws(()=>one({...log,events:[['16:00','现场','到达'],...events]}),/时间精度/)
+ assert.throws(()=>one({...sample('W02'),images:null}),/最多一幅/)
+})
+
+test('staffing validates proposed support per night even when totals match',async()=>{
+ const {workDraft}=await import('./examples/gallery/work-draft.mjs')
+ const data={id:'W10',days:['周一','周二','周三'],before:[5,2,3],after:[3,4,3],need:4,source:'模拟值班表',reviewer:'值班经理'}
+ const build=(extra:any)=>workDraft({pages:[{...data,...extra}]}).pages[0]
+ const p=build({support:[['甲组',0,1,0],['乙组',0,1,0]]})
+ assert.deepEqual(p.table[1],['排班人次',10,10])
+ assert.deepEqual(p.table[3],['缺口人次',3,2])
+ assert.deepEqual(p.table.at(-1),['超出需求人次',1,0])
+ assert.match(p.sections[0].points[0],/甲组 1 人次、乙组 1 人次/)
+ assert.match(build({}).sections[0].points[0],/核对增排 2 人次的来源/)
+ assert.throws(()=>build({support:[['甲组',1,1,0]]}),/周一支援合计应为 0/)
+ assert.throws(()=>build({support:[['甲组',0,1,0],['甲组',0,1,0]]}),/不重复/)
+ assert.throws(()=>build({support:[['甲组',0,2,null]]}),/拟增派人数/)
 })

@@ -83,13 +83,14 @@ function show(){
  const flags=p.regions.filter(r=>r.advice).length
  $('regions').textContent='分区检查'+(flags?' · '+flags+' 处建议':'')
  $('regions').disabled=false
- $('relation').hidden=p.mode==='flow'||p.mode==='comparison'||p.arrangement==='paired'
+ $('relation').hidden=p.mode==='compose'||p.mode==='flow'||p.mode==='comparison'||p.arrangement==='paired'
  $('relation').value=p.requested==='parallel'&&p.arrangement==='cards'?'cards':p.requested
- $('explain').textContent=p.reason+(['flow','comparison'].includes(p.mode)?'':p.arrangement==='grid'?' · 四宫格':p.arrangement==='layers'?' · 分层架构':p.arrangement==='timeline'?' · 时间轴':p.arrangement==='paired'?' · 双栏对照':p.arrangement==='cards'?(p.mode==='parallel'?' · 并列卡片'+(p.alignedRows?' · '+p.alignedRows+' 行对齐':''):' · 卡片框图'):p.arrangement==='columns'?' · 横向分栏':' · 纵向分行')+(p.warnings.length?' · '+p.warnings.join(' · '):'')
+ $('explain').textContent=p.reason+(['compose','flow','comparison'].includes(p.mode)?'':p.arrangement==='grid'?' · 四宫格':p.arrangement==='layers'?' · 分层架构':p.arrangement==='timeline'?' · 时间轴':p.arrangement==='figure'?' · 主图与解读':p.arrangement==='paired'?' · 双栏对照':p.arrangement==='cards'?(p.mode==='parallel'?' · 并列卡片'+(p.alignedRows?' · '+p.alignedRows+' 行对齐':''):' · 卡片框图'):p.arrangement==='columns'?' · 横向分栏':' · 纵向分行')+(p.warnings.length?' · '+p.warnings.join(' · '):'')
  $('imageLabel').hidden=p.mode==='flow'||p.arrangement==='paired'&&!p.items.some(a=>a.kind==='image')
  $('viewType').hidden=p.mode!=='comparison'
+ $('viewType').disabled=p.arrangement==='compose'
  $('viewType').value=p.items.some(a=>a.kind==='columns')?'columns':'table'
- $('view').replaceChildren(drawSlide(p));$('count').textContent=(pos+1)+' / '+pages.length;$('mode').textContent=({grid:'四宫格',layers:'分层架构',timeline:'时间轴'})[p.arrangement]||({process:'步骤流程',cause:'因果关系',parallel:'并列说明',comparison:'数据对比',flow:'流程图'})[p.mode]
+ $('view').replaceChildren(drawSlide(p));$('count').textContent=(pos+1)+' / '+pages.length;$('mode').textContent=({compose:'组合布局',grid:'四宫格',layers:'分层架构',timeline:'时间轴'})[p.arrangement]||({process:'步骤流程',cause:'因果关系',parallel:'并列说明',comparison:'数据对比',flow:'流程图'})[p.mode]
 }
 function drawSlide(p){
  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
@@ -98,9 +99,36 @@ function drawSlide(p){
   const {x,y,w,h,size:s}=a
   function add(kind,props,str){
    const el=document.createElementNS(svg.namespaceURI,kind)
-   Object.entries({...props,fill:'#'+a.color}).forEach(([k,v])=>el.setAttribute(k,v))
+   Object.entries({...props,fill:a.outline?'none':'#'+a.color}).forEach(([k,v])=>el.setAttribute(k,v))
    if(str)el.textContent=str
    svg.append(el)
+  }
+  if(a.kind==='drawing'){
+   const ns=svg.namespaceURI,k=a.k
+   const part=(type,props,text)=>{
+    const el=document.createElementNS(ns,type)
+    for(const [key,value] of Object.entries(props))el.setAttribute(key,value)
+    if(text)el.textContent=text
+    svg.append(el)
+   }
+   for(const m of a.parts){
+    const u=x+m.x*k,v=y+m.y*k
+    if(m.kind==='label'){
+     part('text',{x:u,y:v+m.size*k*.35,fill:'#'+m.ink,'font-weight':700,'font-size':m.size*k,'text-anchor':'middle'},m.text)
+     continue
+    }
+    const style={fill:m.fill==='NONE'?'none':'#'+m.fill,stroke:m.stroke==='NONE'?'none':'#'+m.stroke,'stroke-width':m.line*k}
+    if(m.points){
+     const pts=m.points.map(([a,b])=>[x+a*k,y+b*k])
+     part(m.kind==='poly'?'polygon':'polyline',{...style,points:pts.map(p=>p.join(',')).join(' '),'stroke-dasharray':m.kind==='dash'?'6 4':'none'})
+     if(m.kind==='arrow'){
+      const [a,b]=pts.at(-1),[c,d]=pts.at(-2)
+      part('path',{fill:style.stroke,d:'M0 0L-7 -3L-7 3Z',transform:'translate('+a+' '+b+') rotate('+Math.atan2(b-d,a-c)*180/Math.PI+') scale('+k+')'})
+     }
+    }else if(m.kind==='rect')part('rect',{...style,x:u,y:v,width:m.w*k,height:m.h*k})
+    else part('ellipse',{...style,cx:u+m.w*k/2,cy:v+m.h*k/2,rx:m.w*k/2,ry:m.h*k/2})
+   }
+   continue
   }
   if(a.kind==='flowEdge'){
    const last=a.pts.at(-1),prev=a.pts.at(-2)
@@ -122,7 +150,14 @@ function drawSlide(p){
    }
    continue
   }
-  if(a.kind==='image'){
+  if(a.kind==='detail'){
+   const viewport=document.createElementNS(svg.namespaceURI,'svg')
+   const [u,v,cw,ch]=a.crop
+   for(const [key,val] of Object.entries({x,y,width:w,height:h,viewBox:[u,v,cw,ch].join(' '),preserveAspectRatio:'none',overflow:'hidden'}))viewport.setAttribute(key,val)
+   const im=document.createElementNS(svg.namespaceURI,'image')
+   for(const [key,val] of Object.entries({width:100,height:100,href:a.data,preserveAspectRatio:'none'}))im.setAttribute(key,val)
+   viewport.append(im);svg.append(viewport)
+  }else if(a.kind==='image'){
    const im=document.createElementNS(svg.namespaceURI,'image')
    for(const [key,val] of Object.entries({x,y,width:w,height:h,href:a.data}))im.setAttribute(key,val)
    svg.append(im)
@@ -176,6 +211,7 @@ function drawSlide(p){
    svg.append(t)
   })
   else if(a.kind==='rightArrow')add('path',{transform:'translate('+x+' '+y+') scale('+w/28+' '+h/24+')',d:'M0 6H16V0L28 12 16 24V18H0Z'})
+  else if(a.outline)add('rect',{x,y,width:w,height:h,stroke:'#'+a.color,'stroke-width':a.strokeWidth??.8})
   else add('rect',{x,y,width:w,height:h})
  }
  const t=themeData(p.theme)
@@ -330,15 +366,23 @@ $('sourceOpen').onclick=()=>{
 for(const [k,[label]] of Object.entries(components)){
  const opt=document.createElement('option');opt.value=k;opt.textContent=label;$('component').append(opt)
 }
-$('component').value='cards'
-$('component').onchange=()=>$('componentHint').textContent=componentHelp($('component').value)
+const artLabels={S10:'折叠光路',T20:'热管测点与曲线',S31:'电源分配',E06:'关键路径',E34:'耦合矩阵与迭代',S38:'焦平面拼缝'}
+for(const [id,label] of Object.entries(artLabels)){
+ const opt=document.createElement('option');opt.value=id;opt.textContent='工程图 · '+label;$('component').append(opt)
+}
+$('component').value='compose'
+$('component').onchange=()=>{
+ const id=$('component').value
+ $('componentHint').textContent=artLabels[id]?id+' · 可编辑工程绘图，示例数据为虚构。请按原始证据重建图形与文字。':componentHelp(id)
+}
 $('component').onchange()
 $('exportGuide').onclick=()=>save(componentManual(),'Dense-PPT-components.md')
 $('insertDemo').onclick=async()=>{
  const field=$('sourceText'),raw=field.value
  try{
   const doc=raw.trim()?pageDocument(raw):{version:'0.7.3',theme,pages:[]}
-  doc.pages.push(componentSample($('component').value))
+  const id=$('component').value
+  doc.pages.push(artLabels[id]?JSON.parse(await get('/drawings'))[id]:componentSample(id))
   const data=JSON.stringify(doc,null,2)
   await post('/preview',documentText(data))
   if(field.value!==raw)return
@@ -407,7 +451,7 @@ $('smartPage').onclick=async()=>{
  const at=pos,old=edit.value,parts=old.split(/^---[ \t]*\r?$/m)
  if(!parts[at]||$('export').disabled)return
  const source=parts[at].trim()
- if(/^(?:\x60\x60\x60mermaid|\||!\[|<!-- (?:paired|inset|columns) -->)/m.test(source)){
+ if(/^(?:<!-- compose |\x60\x60\x60mermaid|\||!\[|<!-- (?:paired|inset|columns) -->)/m.test(source)){
   $('status').textContent='本页使用图表专用布局，已保留原图与数据。';return
  }
  $('smartPage').disabled=true
